@@ -110,6 +110,7 @@ const normalizeUrl = (url: string): string | undefined => {
 // A GFM autolink literal shows its own address (`www.` gains `http://`, an
 // email gains `mailto:`), so its text already keeps it. A label that merely
 // equals the href (for example `/docs` or a bare domain) is not an autolink.
+const whitespacePattern = /\s/;
 const wwwAutolinkPattern = /^www\./i;
 const schemeAutolinkPattern = /^(https?:\/\/)/i;
 const emailAutolinkPattern = /^[^\s@]+@[^\s@]+$/;
@@ -122,7 +123,7 @@ const isEmailAutolink = (text: string): boolean =>
 
 const isAutolink = (text: string, href: string): boolean => {
   if (
-    /\s/.test(text) ||
+    whitespacePattern.test(text) ||
     !(isWwwAutolink(text) || isSchemeAutolink(text) || isEmailAutolink(text))
   ) {
     return false;
