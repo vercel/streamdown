@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Streamdown! We welcome contributi
 
 ### Prerequisites
 
-- Node.js 20 or higher
+- Use the latest Node.js 24.x release for local development. The release workflow uses Node.js 24, and the test runner requires a newer version than Node.js 20.
 - pnpm (version specified in package.json `packageManager` field)
 
 ### Setup
