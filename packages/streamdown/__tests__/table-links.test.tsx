@@ -124,6 +124,16 @@ describe("table links", () => {
     ).toContain("| Release | www.example.com/x |");
   });
 
+  it("should preserve an explicit link when the URL label contains whitespace", () => {
+    const table = buildTable(
+      '<a href="https://example.com/two%20words">https://example.com/two words</a>'
+    );
+
+    expect(toMarkdown(table)).toContain(
+      "| Release | [https://example.com/two words](https://example.com/two%20words) |"
+    );
+  });
+
   it("should not serialize a bang before a cell link as an image", () => {
     const { container } = render(
       <Streamdown linkSafety={{ enabled: false }}>

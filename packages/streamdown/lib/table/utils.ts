@@ -122,6 +122,7 @@ const isEmailAutolink = (text: string): boolean =>
 
 const isAutolink = (text: string, href: string): boolean => {
   if (
+    /\s/.test(text) ||
     !(isWwwAutolink(text) || isSchemeAutolink(text) || isEmailAutolink(text))
   ) {
     return false;
