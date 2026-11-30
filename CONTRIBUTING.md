@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Streamdown! We welcome contributi
 
 ### Prerequisites
 
-- Node.js 20 or higher
+- Node.js 22.12 or higher (Node.js 24 recommended)
 - pnpm (version specified in package.json `packageManager` field)
 
 ### Setup
