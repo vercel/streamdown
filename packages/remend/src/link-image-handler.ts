@@ -23,6 +23,11 @@ const INVALID = -2; // not a link destination per CommonMark
 const isSpace = (char: string | undefined): boolean =>
   char === " " || char === "\t" || char === "\n" || char === "\r";
 
+// Whitespace between the parts of an inline link. CommonMark allows at most one
+// line ending there; blank lines are accepted too. Crossing one can't change an
+// answer: a blank line ends the inline block that holds "](", so past it the
+// scan can only produce a ")" that the block-unaware indexOf fallback (used
+// whenever the destination doesn't parse) would find as well.
 const skipSpaces = (text: string, i: number, limit: number): number => {
   let j = i;
   while (j < limit && isSpace(text[j])) {
@@ -48,7 +53,10 @@ const scanAngleDestination = (
 };
 
 // Scans a destination without <...>, where parentheses must be balanced or
-// escaped. `closes` is true when an unmatched ")" ends the link right there.
+// escaped. CommonMark only bans "<" at the start of a bare destination, plus
+// whitespace and control characters, so a "<" or ">" here is allowed on
+// purpose: only the <...> form above excludes them. `closes` is true when an
+// unmatched ")" ends the link right there.
 const scanBareDestination = (
   text: string,
   i: number,
@@ -92,11 +100,18 @@ const scanTitle = (text: string, i: number, limit: number): number => {
 // Where the link whose "(" is at `open` ends, following CommonMark's inline
 // link rules: the destination may contain balanced or backslash-escaped
 // parentheses, or anything inside <...>, and an optional title may sit before
-// the closing ")". Returns -1 while the link is still open. Text that can't be
-// a link destination, or a scan cut short by the cap, falls back to the first
-// ")", as before.
+// the closing ")". Returns that index, or -1 when no closing ")" was found in
+// the scanned region; callers only need to tell those two apart.
 export const findLinkClose = (text: string, open: number): number => {
   const limit = Math.min(text.length, open + 1 + MAX_DESTINATION_SCAN);
+  // Anything the scan can't settle — a destination that isn't valid CommonMark,
+  // or one cut short by the cap — falls back to the first ")" in the text, as
+  // the code did before. For invalid syntax that matches the final render, which
+  // leaves it literal too. Past the cap it deliberately restores the old "any )
+  // closes the link" reading: the cap bounds adversarial work, it doesn't claim
+  // the link ends there, so a >2KB destination can still flash raw syntax while
+  // it streams. Running out of text is the only case that means the link may
+  // still be streaming, and that is the -1 case.
   const settle = (result: number): number =>
     result === OPEN && limit === text.length ? -1 : text.indexOf(")", open + 1);
 
@@ -331,6 +346,8 @@ const opensCompleteLink = (
   return (
     close !== -1 &&
     text[close + 1] === "(" &&
+    // Ask only when a ")" follows "](", so "no closing ) in the scanned region"
+    // can't be read here as "still streaming"
     brackets.lastParen >= close + 2 &&
     findLinkClose(text, close + 1) !== -1
   );

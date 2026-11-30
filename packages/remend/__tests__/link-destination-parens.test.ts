@@ -1,6 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it } from "vitest";
-import remend from "../src";
+import remend, { INCOMPLETE_IMAGE_PLACEHOLDER } from "../src";
 
 // CommonMark lets a link destination contain parentheses when they are
 // balanced, backslash-escaped, or inside a <...> destination, and lets a
@@ -58,6 +58,18 @@ describe("link destinations with parentheses", () => {
       "See Pi"
     );
   });
+
+  // The 2048-character cap is a bound on adversarial work, not a correctness
+  // claim: past it the scan falls back to the pre-CommonMark "any ) closes the
+  // link" rule, so a destination longer than that can still flash raw syntax
+  // while it streams. Pinned so the tradeoff stays deliberate.
+  it("gives up on destinations past the scan cap", () => {
+    const long = `[a](https://example.com/${"x".repeat(2100)}_(c)`;
+    expect(remend(long)).toBe(long);
+    // With no ")" yet the prefix still reads as an open link, so it heals
+    const unfinished = `[a](https://example.com/${"x".repeat(2100)}`;
+    expect(remend(unfinished)).toBe("[a](streamdown:incomplete-link)");
+  });
 });
 
 // What a reader sees while the link streams in: no prefix may leave raw link
@@ -95,4 +107,38 @@ describe("streaming a link whose destination has parentheses", () => {
       }
     });
   }
+});
+
+// A data URL is the realistic multi-kilobyte destination: inline images carry
+// kilobytes of base64. Past the scan cap the fallback to the first ")" is what
+// keeps one rendering as an image instead of being healed to a placeholder
+// forever, while the prefix still streams as that placeholder rather than as
+// raw link syntax.
+describe("data URL destinations", () => {
+  const base64 = "iVBORw0KGgoAAAANSUhEUg+/=".repeat(160);
+
+  it("keeps a long data URL image intact", () => {
+    const text = `![chart](data:image/png;base64,${base64})`;
+    // Guards the path under test: this only holds past the scan cap
+    expect(text.length).toBeGreaterThan(2048);
+    expect(remend(text)).toBe(text);
+    expect(remend(text.slice(0, -1))).toBe(
+      `![chart](${INCOMPLETE_IMAGE_PLACEHOLDER})`
+    );
+  });
+
+  it("keeps a long data URL link intact", () => {
+    const text = `[download](data:text/plain;base64,${base64})`;
+    // Guards the path under test: this only holds past the scan cap
+    expect(text.length).toBeGreaterThan(2048);
+    expect(remend(text)).toBe(text);
+    expect(remend(text.slice(0, -1))).toBe(
+      "[download](streamdown:incomplete-link)"
+    );
+  });
+
+  it("keeps a short data URL unchanged", () => {
+    const text = "![pixel](data:image/gif;base64,R0lGODlhAQABAAAAACw=)";
+    expect(remend(text)).toBe(text);
+  });
 });
