@@ -250,16 +250,34 @@ Mixed paragraph: Hello مرحبا World عالم.
       expect(cells[1]?.getAttribute("dir")).toBe("rtl");
     });
 
-    it("uses display:contents on block dir wrapper", () => {
+    it("sets dir on rendered block elements without a wrapper in streaming mode", () => {
       const { container } = render(
-        <Streamdown dir="rtl">{"مرحبا بالعالم"}</Streamdown>
+        <Streamdown dir="rtl">
+          {"مرحبا\n\nبالعالم\n\n- واحد\n- اثنان"}
+        </Streamdown>
       );
-      const dirDivs = container.querySelectorAll("[dir='rtl']");
-      for (const el of dirDivs) {
-        if (el.tagName === "DIV" && el.closest("[class]") !== el) {
-          expect(el.style.display).toBe("contents");
-        }
+      const root = container.firstElementChild as HTMLElement;
+      const children = Array.from(root.children) as HTMLElement[];
+
+      expect(children.map((el) => el.tagName)).toEqual(["P", "P", "UL"]);
+      for (const el of children) {
+        expect(el.getAttribute("dir")).toBe("rtl");
+        expect(el.style.display).not.toBe("contents");
       }
+    });
+
+    it('keeps blocks as direct children of the root with dir="auto" in streaming mode', () => {
+      const { container } = render(
+        <Streamdown dir="auto">{"Hello\n\nمرحبا"}</Streamdown>
+      );
+      const root = container.firstElementChild as HTMLElement;
+      const children = Array.from(root.children);
+
+      expect(children.map((el) => el.tagName)).toEqual(["P", "P"]);
+      expect(children.map((el) => el.getAttribute("dir"))).toEqual([
+        "ltr",
+        "rtl",
+      ]);
     });
 
     it("does not add dir wrapper when dir is undefined", () => {
