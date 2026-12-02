@@ -762,6 +762,12 @@ const getRootAttributes = (props: object): Record<string, unknown> => {
   return attributes;
 };
 
+// `dir="auto"` resolves per block, so the root container only carries an
+// explicit direction and the blocks inherit it.
+const resolveRootDir = (
+  dir: StreamdownProps["dir"]
+): "ltr" | "rtl" | undefined => (dir === "auto" ? undefined : dir);
+
 const sameRootAttributes = (
   prevProps: StreamdownProps,
   nextProps: StreamdownProps
@@ -1325,7 +1331,7 @@ export const Streamdown = memo(
                       "space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
                       className
                     )}
-                    dir={dir === "auto" ? undefined : dir}
+                    dir={resolveRootDir(dir)}
                   >
                     <Markdown
                       components={mergedComponents}
@@ -1361,6 +1367,7 @@ export const Streamdown = memo(
                       : null,
                     className
                   )}
+                  dir={resolveRootDir(dir)}
                   ref={containerRef}
                   style={style}
                 >
@@ -1380,10 +1387,7 @@ export const Streamdown = memo(
                         animatePlugin={blockAnimatePlugin}
                         components={mergedComponents}
                         content={block}
-                        dir={
-                          blockDirections?.[index] ??
-                          (dir !== "auto" ? dir : undefined)
-                        }
+                        dir={blockDirections?.[index]}
                         index={index}
                         isIncomplete={isIncomplete}
                         key={blockKeys[index]}
