@@ -52,6 +52,7 @@ import { preprocessCustomTags } from "./lib/preprocess-custom-tags";
 import { preprocessLiteralTagContent } from "./lib/preprocess-literal-tag-content";
 import { rehypeBlockDirection } from "./lib/rehype/block-direction";
 import { rehypeLiteralTagContent } from "./lib/rehype/literal-tag-content";
+import { rehypeRootDirection } from "./lib/rehype/root-direction";
 import { remarkCodeMeta } from "./lib/remark/code-meta";
 import { remarkDisableAutolinkProtocols } from "./lib/remark/disable-autolink-protocols";
 import {
@@ -677,17 +678,26 @@ export const Block = memo(
         ? normalizeHtmlIndentation(content)
         : content;
 
-    const inner = <Markdown {...props}>{normalizedContent}</Markdown>;
+    // Apply `dir` to the rendered top-level elements rather than wrapping the
+    // block in an extra element, so the root's direct-child selectors
+    // (spacing, first/last-child, caret) keep matching the real block elements.
+    const { rehypePlugins: userRehypePlugins } = props;
+    const rehypePlugins = useMemo<Options["rehypePlugins"]>(
+      () =>
+        dir
+          ? [
+              ...(userRehypePlugins ?? []),
+              [rehypeRootDirection, { dir }] as Pluggable,
+            ]
+          : userRehypePlugins,
+      [userRehypePlugins, dir]
+    );
 
     return (
       <BlockIncompleteContext.Provider value={isIncomplete}>
-        {dir ? (
-          <div dir={dir} style={{ display: "contents" }}>
-            {inner}
-          </div>
-        ) : (
-          inner
-        )}
+        <Markdown {...props} rehypePlugins={rehypePlugins}>
+          {normalizedContent}
+        </Markdown>
       </BlockIncompleteContext.Provider>
     );
   },
@@ -751,6 +761,12 @@ const getRootAttributes = (props: object): Record<string, unknown> => {
   }
   return attributes;
 };
+
+// `dir="auto"` resolves per block, so the root container only carries an
+// explicit direction and the blocks inherit it.
+const resolveRootDir = (
+  dir: StreamdownProps["dir"]
+): "ltr" | "rtl" | undefined => (dir === "auto" ? undefined : dir);
 
 const sameRootAttributes = (
   prevProps: StreamdownProps,
@@ -1315,7 +1331,7 @@ export const Streamdown = memo(
                       "space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
                       className
                     )}
-                    dir={dir === "auto" ? undefined : dir}
+                    dir={resolveRootDir(dir)}
                   >
                     <Markdown
                       components={mergedComponents}
@@ -1351,6 +1367,7 @@ export const Streamdown = memo(
                       : null,
                     className
                   )}
+                  dir={resolveRootDir(dir)}
                   ref={containerRef}
                   style={style}
                 >
@@ -1370,10 +1387,7 @@ export const Streamdown = memo(
                         animatePlugin={blockAnimatePlugin}
                         components={mergedComponents}
                         content={block}
-                        dir={
-                          blockDirections?.[index] ??
-                          (dir !== "auto" ? dir : undefined)
-                        }
+                        dir={blockDirections?.[index]}
                         index={index}
                         isIncomplete={isIncomplete}
                         key={blockKeys[index]}

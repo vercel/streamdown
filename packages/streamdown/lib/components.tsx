@@ -8,6 +8,7 @@ import {
   lazy,
   type MouseEvent,
   memo,
+  type ReactElement,
   type ReactNode,
   Suspense,
   useCallback,
@@ -954,6 +955,7 @@ const CodeComponent = ({
             className
           )}
           data-streamdown="mermaid-block"
+          dir="ltr"
         >
           <div
             className={cn(
@@ -1103,6 +1105,12 @@ const MemoParagraph = memo<ParagraphProps>(
 
       // Image: renders as <div>, cannot be nested in <p>
       if (tagName === "img") {
+        // The <p> would have carried the block's dir, so forward it to the
+        // image instead of dropping it when the wrapper is unwrapped.
+        const image = validChildren[0] as ReactElement<{ dir?: string }>;
+        if (props.dir && !image.props.dir) {
+          return <>{cloneElement(image, { dir: props.dir })}</>;
+        }
         return <>{children}</>;
       }
 
