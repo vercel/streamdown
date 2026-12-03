@@ -206,6 +206,28 @@ Inline `<code>` (backtick spans) **is** animated — wrapping words in style-inh
 
 This means fenced code blocks, syntax-highlighted code, math equations, and diagrams render without animation spans, while inline code fades in with the prose.
 
+## Reduced motion
+
+`styles.css` respects the `prefers-reduced-motion: reduce` media query. When a user has asked their OS or browser for less motion, every animated span falls back to the opacity-only `fadeIn` keyframes, so `slideUp` and `blurIn` no longer move or blur. This includes custom animations, which also fall back to the fade. Words still reveal as they stream.
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  [data-sd-animate] {
+    animation-name: sd-fadeIn;
+  }
+}
+```
+
+If you want to disable the animation entirely under reduced motion, override it in your own CSS:
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  [data-sd-animate] {
+    animation: none;
+  }
+}
+```
+
 ## Fast-streaming models
 
 Fast models can dump many tokens per React commit. The default 150ms duration with `animation-fill-mode: both` ensures words start invisible and end visible, making simultaneous mounts look intentional.
