@@ -1,5 +1,30 @@
 # streamdown
 
+## 2.8.2
+
+### Patch Changes
+
+- e02f33e: Stop wrapping blocks in a `display: contents` element when `dir` is set in streaming mode. An explicit `dir` is now applied to the root container, matching static mode, and `dir="auto"` applies the detected direction directly to the rendered block elements (including standalone images and tables), so block spacing, first/last-child margins and the caret position match the output without `dir`.
+- 825735d: Raise minimum versions of runtime dependencies (`marked`, `tailwind-merge`, `decode-named-character-reference`, `mdast-util-gfm-autolink-literal`, `katex`, `mermaid`).
+- 7174102: Respect `prefers-reduced-motion: reduce` in the streaming animation. `slideUp`, `blurIn` and custom animations now fall back to the opacity-only `fadeIn`, so words no longer move or blur for users who asked for less motion.
+- fc2b4f5: Keep link addresses when a table is copied or downloaded. A link in a cell is exported as `[text](href)` in Markdown, CSV and TSV, including links rendered behind link safety, which now carry their address in `data-href`. Autolinks keep reading as their own address, and a link that is still streaming in stays plain text. A literal ! immediately before a link is escaped so the export is not read as an image, and a link whose label is a path or bare domain keeps its href.
+- 49c4b53: Preserve pending and active word animations across streaming updates instead of setting their duration to zero before they finish. Apply the same timing to list markers, task checkboxes, images, and horizontal rules.
+
+  Allow finite text animations to finish after streaming stops before removing their wrappers. Cleanup follows browser animation completion, including cancellation, rather than using a fixed timeout.
+
+  Discard animation history for removed blocks and reset the timeline when content is cleared, so the first words of a replay animate again instead of appearing instantly.
+
+  Exclude parser-generated layout whitespace from animation offsets so new words inside lists receive their fade and tight-to-loose list transitions preserve existing text history. Source whitespace remains counted.
+
+  Animate fenced code as one unit on the shared timeline, preserving its fade while code and syntax highlighting update. Code blocks are now rendered inside an unstyled wrapper `<div>` that carries the fade; selectors that relied on the code block being a direct child of its parent may need updating.
+
+  When streaming stops, `data-sd-animate` spans are now removed after their running animations finish rather than on the same render.
+
+  Use one timestamp per render pass when scheduling blocks, so parsing time cannot let later blocks overtake earlier text.
+
+- Updated dependencies [652b321]
+  - remend@1.5.2
+
 ## 2.8.1
 
 ### Patch Changes
