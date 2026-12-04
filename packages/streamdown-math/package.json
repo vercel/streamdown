@@ -1,6 +1,6 @@
 {
   "name": "@streamdown/math",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "description": "KaTeX math rendering plugin for Streamdown",
   "repository": {
     "type": "git",
@@ -24,20 +24,34 @@
   ],
   "scripts": {
     "build": "tsup",
+    "check-types:exact-optional": "pnpm build && tsc -p tsconfig.exact-optional.json",
     "test": "vitest run",
     "test:coverage": "vitest --coverage run"
   },
   "dependencies": {
-    "katex": "^0.16.27",
-    "rehype-katex": "^7.0.1",
-    "remark-math": "^6.0.0"
+    "devlop": "^1.0.0",
+    "hast-util-from-html-isomorphic": "^2.0.0",
+    "hast-util-to-text": "^4.0.0",
+    "katex": "^0.19.1",
+    "mdast-util-math": "^3.0.0",
+    "micromark-factory-space": "^2.0.0",
+    "micromark-util-character": "^2.0.0",
+    "micromark-util-symbol": "^2.0.0",
+    "unist-util-visit-parents": "^6.0.0"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.10",
+    "@types/hast": "^3.0.0",
+    "@types/mdast": "^4.0.0",
+    "@vitest/coverage-v8": "^4.1.12",
+    "micromark-util-types": "^2.0.0",
+    "rehype-stringify": "^10.0.1",
+    "remark-parse": "^11.0.0",
+    "remark-rehype": "^11.1.2",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
     "unified": "^11.0.5",
-    "vitest": "^4.1.10"
+    "vfile": "^6.0.0",
+    "vitest": "^5.1.1"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"

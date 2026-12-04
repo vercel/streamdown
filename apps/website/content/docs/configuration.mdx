@@ -97,9 +97,14 @@ With `dir="auto"`:
       description: "Custom component overrides for Markdown elements",
       type: "object",
     },
+    fallbackComponent: {
+      description:
+        "Fallback renderer for HTML tags or allowedTags entries that have no matching key in components. Built-in and explicit components entries always win — this is not a full unstyled mode. See Components.",
+      type: "React.ComponentType<Record<string, unknown> & ExtraProps>",
+    },
     allowedTags: {
       description:
-        "Custom HTML tags to allow through sanitization, with their permitted attributes. Use with 'components' to render custom tags like <ref> or <mention>. Only works with default rehype plugins.",
+        "Custom HTML tags to allow through sanitization, with their permitted attributes. Use with 'components' or 'fallbackComponent' to render custom tags like <ref> or <mention>. Only works with default rehype plugins.",
       type: "Record<string, string[]>",
     },
     literalTagContent: {
@@ -129,6 +134,11 @@ With `dir="auto"`:
       type: "Pluggable[]",
       default: "Object.values(defaultRemarkPlugins)",
     },
+    disableAutolinkProtocols: {
+      description:
+        "Disable GFM / CommonMark autolinking for specific URL protocols (e.g. ['mailto'] stops bare email addresses from becoming links). Accepts protocol names with or without a trailing colon, case-insensitive. Only affects autolinks (bare URLs/emails and <...> forms); explicit [text](url) links are unaffected, even when the label reconstructs the URL.",
+      type: "string[]",
+    },
   }}
 />
 
@@ -136,7 +146,7 @@ With `dir="auto"`:
 
 - `rehype-raw` - HTML support
 - `rehype-sanitize` - XSS protection and safe HTML rendering
-- `rehype-harden` - Security hardening (allows all image and link prefixes, data images enabled)
+- `rehype-harden` - Security hardening (permissive by default: allows all image and link prefixes, data images enabled; see [Security](/docs/security) to restrict image origins for AI chat apps)
 
 **Default Remark Plugins:**
 
@@ -162,6 +172,12 @@ Math rendering and CJK support require installing separate plugins. See [Mathema
       description: "Show line numbers in code blocks. Can be overridden per block with the noLineNumbers meta string.",
       type: "boolean",
       default: "true",
+    },
+    codeBlockRawLanguages: {
+      description:
+        "Code fence languages rendered verbatim as plain monospace text (no syntax highlighting, line numbers or controls). Useful for ASCII / Unicode box-drawing diagrams. See [Code Blocks](/docs/code-blocks#raw-languages).",
+      type: "string[]",
+      default: "[]",
     },
     codeBlockMaxHeight: {
       description:

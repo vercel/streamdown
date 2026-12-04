@@ -1,5 +1,176 @@
 # streamdown
 
+## 2.8.1
+
+### Patch Changes
+
+- 0cd0c44: Correct the formatting and lint commands in the contributing guide.
+- b266322: Fix table copy and download losing content: images are copied as Markdown (`![alt](src)`) whether or not they loaded, body-row `<th>` cells are kept, and tables without a header row copy with an empty header row instead of an empty string. Image alt text and sources are escaped so they render back unchanged, and literal image syntax in a cell is never mistaken for a real image.
+- e715020: Normalize all image alt text line endings when exporting Markdown tables so bare carriage returns cannot inject content outside the image and table cell.
+- 80d2335: Only rewrite `#` links to the `user-content-` prefix when their target id was clobbered, so hash-route and same-page links to ids the host app owns keep working.
+- 61bac79: Harden Mermaid inline SVG size normalization so replacement patterns in diagram content are not expanded.
+- cb65880: Reuse the document-wide HTML ID lookup across streaming blocks to avoid quadratic ID copying and processor cache-key serialization while preserving sanitized fragment links.
+- 147f339: Mermaid diagrams no longer zoom on a plain mouse wheel when their zoom controls are hidden (`controls.mermaid.panZoom: false`), so the page scrolls past them. Ctrl + wheel and trackpad pinch still zoom.
+- ae65f5b: Neutralize spreadsheet formula prefixes in CSV and TSV table exports, including column headers, body-row headers, and data cells. Prefix potentially executable values with an apostrophe before delimiter escaping, including formulas hidden behind leading whitespace or control characters. Markdown exports and the source table data remain unchanged.
+- 340bbea: Prevent oversized Markdown table copy/download from freezing the browser by preflighting a 100,000-cell budget (including padded body cells and synthetic headers/separators), a 100,000-row limit, and a conservative 5,000,000-code-unit output estimate before serialization. Preserve explicit empty-cell padding for short rows. Oversized exports report an error through the controls' existing `onError` callbacks instead of producing a partial export.
+- Updated dependencies [46c12c4]
+- Updated dependencies [44edda9]
+- Updated dependencies [3934920]
+- Updated dependencies [44edda9]
+  - remend@1.5.1
+
+## 2.8.0
+
+### Minor Changes
+
+- 8b0ca9f: feat: add `codeBlockRawLanguages` option to render selected code fence languages (e.g. ASCII / box-drawing diagrams) verbatim as monospace text without syntax highlighting
+
+### Patch Changes
+
+- d1c8d66: Keep callback options isolated between Markdown processors so custom handlers and plugin callbacks render the correct content across Streamdown instances.
+- 4e2c00a: Match code block languages case-insensitively when picking the download file extension, so `Python` downloads as `file.py`, and fall back to `.txt` for names like `constructor` instead of reading them from the object prototype.
+- a9fb2a2: Keep blank lines inside fenced code blocks in custom tags instead of rendering `<!---->` placeholders in the code.
+- b3394d2: Close fullscreen tables, fullscreen Mermaid diagrams and the link safety modal on Escape when focus is on a control inside them.
+- ae6fa3b: Support `exactOptionalPropertyTypes`: add `| undefined` to optional props in the public types so possibly-`undefined` values can be forwarded to `<Streamdown>` and `remend` without type errors
+- 5f28ada: Update custom component renderers when the components prop changes without changing the Markdown content.
+- 19f2dea: Move focus into the table and Mermaid fullscreen dialogs when they open, keep Tab inside them, and return focus to the fullscreen button when they close. The link safety modal now does the same, returning focus to the link, so it stays reachable by keyboard when opened from a fullscreen table.
+- 096a06b: ### Pass the original thrown value to the Mermaid `errorComponent` as an optional `cause` prop, so custom error components can read structured parser details such as the Jison `hash` without re-parsing the chart.
+  - Add an optional `cause?: unknown` property to `MermaidErrorComponentProps`.
+  - Preserve the original thrown error in the Mermaid rendering failure result.
+  - Forward the original error object to custom error components without losing parser-specific details.
+  - Maintain backward compatibility with existing custom error components.
+  - Enable access to structured Jison and Langium parser errors without performing an additional parse.
+- c4cccb5: Stop treating self-closing custom tags as containers: they no longer turn later blank lines into `<!---->`, which split loose lists, or pair with a later closing tag. Leave a custom tag that follows text on its line as inline HTML, so a line break inside it no longer moves its body out of the tag.
+- ff3ff7f: Avoid quadratic newline scanning when preprocessing many inline custom-tag pairs on a single line, preventing rendering stalls for untrusted Markdown with allowedTags enabled.
+- 8aaf182: fix: use logical Tailwind classes (`ps-*`, `border-s-*`, `text-start`, `start-*`, `end-*`, `ms-*`) instead of physical left/right classes so layout mirrors in RTL text. `cn` now treats logical and physical utilities on the same axis as conflicting, so a consumer `className="pl-8"` still overrides the built-in padding. The code block keeps physical classes because it is pinned `dir="ltr"`.
+- 1c5a7f0: Forward `controls.mermaid.copy` callbacks (`onCopy`, `onError`) to the Mermaid fullscreen copy button.
+- c6f5905: perf: stop re-parsing a Mermaid diagram's SVG every time it re-renders with the same chart
+- 469ba74: Remove the obsolete rehypeAnimate name override; processor caching now uses function identity.
+- 66779a8: fix: restore `user-content-` clobberPrefix on sanitize so raw HTML ids cannot clobber `window`, and strip the doubled prefix on footnote ids that remark-rehype already prefixed.
+- e7471fe: Call the link safety modal's onClose callback once when Escape is pressed on its backdrop.
+- 97c1f87: fix(mermaid): stop showing "Mermaid Error" for a partial chart while its fence streams
+
+  - Keep the loader while a Mermaid fence is still streaming instead of showing the error for a partial chart
+  - Show the error once the fence closes, including when the final chart text is unchanged from the last partial render
+
+- ec1489a: Distinguish remark and rehype plugins by function identity when caching processors, so same-name plugins with different closures do not reuse each other's behavior. Apps that create plugin functions during render now get a new processor on each render. This is slower for that pattern but does not grow memory; create plugins once (module scope or `useMemo`) to keep cache hits.
+- c4b240f: Keep RegExp, Map and Set plugin options apart in the Markdown processor cache, so configurations that differ only in one of those values, such as `rehype-sanitize` schemas with different attribute patterns, no longer share a processor.
+- 426f9c3: Count only letters when detecting text direction, so Arabic digits, vowel marks and punctuation no longer push mostly English text to RTL. Text with no letters keeps its direction, so a table cell holding only Arabic digits stays RTL.
+- 2dc4aa6: While streaming, repair only the end of the message instead of the whole message on every update. The footnote and link-definition checks now scan only the new text. Rendered output is unchanged.
+- ede7f0d: Preserve literal Markdown delimiters when copying or downloading tables as Markdown.
+- Updated dependencies [ae6fa3b]
+- Updated dependencies [04dd684]
+- Updated dependencies [fdc4255]
+- Updated dependencies [2dc4aa6]
+- Updated dependencies [2dc4aa6]
+- Updated dependencies [e54bc44]
+- Updated dependencies [b393921]
+- Updated dependencies [d96e8c0]
+- Updated dependencies [63bd417]
+  - remend@1.5.0
+
+## 2.7.1
+
+### Patch Changes
+
+- 4c55fad: fix(animate): split CJK text per character in `sep: "word"` mode so every character of a CJK paragraph animates as it streams in, instead of only the first batch
+- 32050fc: fix: export `HighlightResult` and `HighlightToken` types from the package entry
+- 976cf12: fix(translations): add Mermaid chart accessibility translations
+  - Add Mermaid chart ARIA label translation
+  - Add Mermaid rendering error translation
+- 70f6d07: docs(security): call out that remote images are allowed by default and document restricting image origins for AI chat apps
+- 2206c22: fix: resolve reference links whose definition is in another block
+
+  Documents with link reference definitions (`[label]: url`) are now kept in a single block, the same way documents with footnotes are, so `[text][label]` resolves instead of rendering as raw text.
+
+- fea4ef5: fix: set `data-*` and `aria-*` props on the root element. They were only forwarded to the Markdown renderer and the blocks, so with the default renderer attributes such as `data-testid` or `aria-busy` reached no element.
+- f25e0ae: Avoid rendering and parsing `mode="static"` documents twice on mount
+
+## 2.7.0
+
+### Minor Changes
+
+- 6b14de4: Add a `disableAutolinkProtocols` prop to `<Streamdown>` for disabling GFM autolinking of specific URL protocols (e.g. `mailto`).
+
+  ```tsx
+  <Streamdown disableAutolinkProtocols={["mailto"]}>
+    {"Contact us at hello@example.com"}
+  </Streamdown>
+  ```
+
+  Bare emails and bare URLs whose protocol matches the list (case-insensitive, `"mailto"` and `"mailto:"` are equivalent) are unwrapped back to plain text. Explicit markdown links (`[text](url)`) are left as links, including when the label reconstructs the URL (e.g. `[foo@x.com](mailto:foo@x.com)`). When the prop is omitted, autolinking behavior is completely unchanged.
+
+  Closes #607.
+
+- b1965bb: feat: add `fallbackComponent` prop for missing map entries / `allowedTags`
+
+  Adds a new `fallbackComponent` prop to `<Streamdown>`. When provided, it is
+  used as a fallback renderer for any HTML tag or allowed custom tag that does
+  not have an explicit entry in the `components` map:
+
+  ```tsx
+  <Streamdown
+    allowedTags={{ mention: ["user_id"] }}
+    fallbackComponent={({ node, children, ...props }) =>
+      createElement(node!.tagName, props, children)
+    }
+  >
+    {markdown}
+  </Streamdown>
+  ```
+
+  `fallbackComponent` applies to custom tags declared via `allowedTags` (with no
+  explicit component entry) and to standard HTML tags absent from the built-in
+  component set (e.g. `<span>`, `<em>`, `<div>`, `<br>`). Built-in and explicit
+  `components` entries always win — this is not a full unstyled mode.
+
+  Refs #543
+
+### Patch Changes
+
+- b651249: Give animated word spans a style object instead of a CSS string, so rendering skips parsing a style declaration for every word on every update. `createAnimatePlugin` still writes CSS strings.
+- b651249: Check whether a stream only appended text by comparing a slice of the new input with the previous one instead of calling `startsWith`, which compared the whole document character by character on every update.
+- b651249: Hide the caret after a table or an unfinished code fence by marking the last element instead of changing the container's class and style. Each toggle used to restyle the whole document, which cost tens of milliseconds per flip on long streams.
+- c971f42: Wire `onCopy` and `onError` through default code and Mermaid copy controls via `controls.code.copy` and `controls.mermaid.copy`.
+- 4ec5639: Bound the code highlight cache. Results of streaming code blocks are no longer cached (each is superseded by the next update), and finished code blocks are kept in a least-recently-used cache bounded by their size (tokens, lines and characters) and by a limit of 5,000 results. Lookups compare the full code, so blocks that differ only in the middle no longer share tokens. A code block also ignores highlight results for code it has already moved past.
+- 16e7e65: Export `defaultComponents` so custom `components` overrides can compose Streamdown's built-in renderers (styles, `data-streamdown`, link safety, code/mermaid/table behavior) instead of reimplementing them.
+- 163c63b: fix(code-block): use absolute positioning for action buttons to fix click events in nested scroll containers
+
+  Switches the code block action button wrapper from `position: sticky` to
+  `position: absolute` (with `position: relative` on the container) so that
+  hit-testing works correctly in layouts with multiple nested `overflow: auto`
+  scroll containers. Previously, the `sticky` + `pointer-events-none/auto`
+  pattern caused browsers to mis-route click events to the code block wrapper
+  rather than the buttons when the component was embedded in 2+ nested scroll
+  containers.
+
+- e0ce123: Incomplete images during streaming now render a loading placeholder instead of being removed entirely. Incomplete images (e.g. `![alt](https://exampl`) are replaced with `![alt](streamdown:incomplete-image)` by remend, and the streamdown `ImageComponent` renders an animated skeleton for this special URL. This mirrors the existing behavior for incomplete links (`streamdown:incomplete-link`). The `streamdown` protocol is allowlisted for `img[src]` in the default sanitize schema so the sentinel survives rehype-sanitize + rehype-harden.
+- e7a23ef: Render Mermaid diagrams one at a time while their code fence streams, pausing after each render for as long as it took, so a growing diagram no longer holds up the stream. Once the fence closes or the stream stops, the final diagram renders without a pause.
+- b651249: Pin streaming code blocks and tables to the bottom once per frame instead of on every update, avoiding a forced layout per streamed chunk.
+- 5504e50: Preserve literal HTML tags and character entities when copying or downloading tables as Markdown.
+- 5b26c28: Speed up block parsing by lexing only block tokens and reusing already parsed blocks while a document streams.
+- 18dcb20: Add a top-level `portal` prop for configuring the container used by Mermaid fullscreen, table fullscreen, and the built-in link safety modal.
+- fdf4e33: Fix Mermaid diagrams so text is readable and diagrams auto-fit container.
+  - Normalize SVG to remove responsive shrinking
+  - Extract intrinsic size from viewBox
+  - Add width-and-height auto-fit in PanZoom
+  - Preserve user zoom/pan after initial fit
+  - Add tests for SVG utilities and auto-fit behavior
+- 53812cf: fix: unwrap a single paragraph child inside list items
+
+  Loose list items from the markdown pipeline are often wrapped in a `<p>`. `MemoLi` now detects that sole paragraph child (including the memoized paragraph component) and renders its contents directly, so list items stay visually tight. Also updates the list animation retrigger test to match the unwrapped markup.
+
+  Fixes #475
+
+- a155a9e: Update `marked` from `^17.0.1` to `^18.0.11`.
+
+  marked v18 no longer folds a block token's trailing blank line(s) into its own `raw`; that whitespace now surfaces as a separate `space` token immediately following the block (e.g. after `html`, `heading`, and `table` tokens). This changed the token stream shape that `parseMarkdownIntoBlocks` consumes, causing a dangling `space` token after a closed custom-tag HTML block to be emitted as its own standalone block. `parseMarkdownIntoBlocks` now folds a `space` token into the preceding block instead of pushing it as a new one, restoring v17-identical block boundaries and counts. The lossless `token.raw` concatenation invariant is preserved.
+
+- Updated dependencies [cf0ac1c]
+- Updated dependencies [e0ce123]
+- Updated dependencies [fdd1351]
+  - remend@1.4.0
+
 ## 2.6.0
 
 ### Minor Changes

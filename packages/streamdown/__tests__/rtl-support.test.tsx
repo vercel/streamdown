@@ -1,6 +1,7 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { Streamdown } from "../index";
+import { render, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Block, Streamdown } from "../index";
+import { components } from "../lib/components";
 
 describe("RTL (Right-to-Left) Support", () => {
   it("renders basic RTL text correctly", () => {
@@ -209,16 +210,195 @@ Mixed paragraph: Hello مرحبا World عالم.
       expect(dirElements.length).toBeGreaterThanOrEqual(1);
     });
 
-    it("uses display:contents on block dir wrapper", () => {
+    it("ignores Arabic digits and vowel marks per block in static mode", () => {
       const { container } = render(
-        <Streamdown dir="rtl">{"مرحبا بالعالم"}</Streamdown>
+        <Streamdown dir="auto" mode="static">
+          {"Call ٠٥٠١٢٣٤٥٦٧ today\n\nWord كِتَابٌ"}
+        </Streamdown>
       );
-      const dirDivs = container.querySelectorAll("[dir='rtl']");
-      for (const el of dirDivs) {
-        if (el.tagName === "DIV" && el.closest("[class]") !== el) {
-          expect(el.style.display).toBe("contents");
-        }
+
+      const paragraphs = container.querySelectorAll("p");
+
+      expect(paragraphs[0]?.getAttribute("dir")).toBe("ltr");
+      expect(paragraphs[1]?.getAttribute("dir")).toBe("ltr");
+    });
+
+    it("ignores Arabic digits and vowel marks in streaming mode", () => {
+      const { container } = render(
+        <Streamdown dir="auto" mode="streaming">
+          {"Call ٠٥٠١٢٣٤٥٦٧ today\n\nWord كِتَابٌ"}
+        </Streamdown>
+      );
+
+      const blocks = container.querySelectorAll("[dir]");
+
+      expect(blocks).toHaveLength(2);
+      expect(blocks[0]?.getAttribute("dir")).toBe("ltr");
+      expect(blocks[1]?.getAttribute("dir")).toBe("ltr");
+    });
+
+    it("keeps table cells with only Arabic digits RTL in static mode", () => {
+      const content = "| المنتج | السعر |\n| --- | --- |\n| كتاب | ٢٥ |";
+      const { container } = render(
+        <Streamdown dir="auto" mode="static">
+          {content}
+        </Streamdown>
+      );
+
+      const cells = container.querySelectorAll("td");
+
+      expect(cells[1]?.textContent).toBe("٢٥");
+      expect(cells[1]?.getAttribute("dir")).toBe("rtl");
+    });
+
+    it("puts dir on the root container without a wrapper in streaming mode", () => {
+      const { container } = render(
+        <Streamdown dir="rtl">
+          {"مرحبا\n\nبالعالم\n\n- واحد\n- اثنان"}
+        </Streamdown>
+      );
+      const root = container.firstElementChild as HTMLElement;
+      const children = Array.from(root.children) as HTMLElement[];
+
+      expect(root.getAttribute("dir")).toBe("rtl");
+      expect(children.map((el) => el.tagName)).toEqual(["P", "P", "UL"]);
+      for (const el of children) {
+        expect(el.style.display).not.toBe("contents");
       }
+    });
+
+    it('keeps standalone images and tables as direct children of the root with dir="rtl" in streaming mode', () => {
+      const content =
+        "![صورة](https://example.com/pic.png)\n\n| English | عربي |\n| --- | --- |\n| Hello | مرحبا |";
+      const { container } = render(
+        <Streamdown dir="rtl">{content}</Streamdown>
+      );
+      const root = container.firstElementChild as HTMLElement;
+      const imageWrapper = container.querySelector(
+        '[data-streamdown="image-wrapper"]'
+      );
+      const tableWrapper = container.querySelector(
+        '[data-streamdown="table-wrapper"]'
+      );
+
+      expect(root.getAttribute("dir")).toBe("rtl");
+      expect(Array.from(root.children)).toEqual([imageWrapper, tableWrapper]);
+    });
+
+    it('applies dir to the table wrapper with dir="auto" in streaming mode', () => {
+      const { container } = render(
+        <Streamdown dir="auto">
+          {"| المنتج | السعر |\n| --- | --- |\n| كتاب | ٢٥ |"}
+        </Streamdown>
+      );
+      const wrapper = container.querySelector(
+        '[data-streamdown="table-wrapper"]'
+      );
+
+      expect(wrapper?.getAttribute("dir")).toBe("rtl");
+    });
+
+    it('applies ltr to the table wrapper with dir="auto" in streaming mode', () => {
+      const { container } = render(
+        <Streamdown dir="auto">
+          {"| Product | Price |\n| --- | --- |\n| Book | 25 |"}
+        </Streamdown>
+      );
+      const wrapper = container.querySelector(
+        '[data-streamdown="table-wrapper"]'
+      );
+
+      expect(wrapper?.getAttribute("dir")).toBe("ltr");
+    });
+
+    it('applies dir to standalone images with dir="auto" in streaming mode', () => {
+      const { container } = render(
+        <Streamdown dir="auto">
+          {"![صورة](https://example.com/pic.png)"}
+        </Streamdown>
+      );
+      const wrapper = container.querySelector(
+        '[data-streamdown="image-wrapper"]'
+      );
+
+      expect(wrapper?.getAttribute("dir")).toBe("rtl");
+    });
+
+    it('applies ltr to standalone images with dir="auto" in streaming mode', () => {
+      const { container } = render(
+        <Streamdown dir="auto">
+          {"![A photo](https://example.com/pic.png)"}
+        </Streamdown>
+      );
+      const wrapper = container.querySelector(
+        '[data-streamdown="image-wrapper"]'
+      );
+
+      expect(wrapper?.getAttribute("dir")).toBe("ltr");
+    });
+
+    it("applies dir to a standalone image when Block is used directly", () => {
+      const { container } = render(
+        <Block
+          components={components}
+          content={"![صورة](https://example.com/pic.png)"}
+          dir="rtl"
+          index={0}
+          isIncomplete={false}
+          shouldNormalizeHtmlIndentation={false}
+          shouldParseIncompleteMarkdown={false}
+        />
+      );
+      const wrapper = container.querySelector(
+        '[data-streamdown="image-wrapper"]'
+      );
+
+      expect(wrapper?.getAttribute("dir")).toBe("rtl");
+    });
+
+    it('keeps mermaid blocks LTR inside a dir="rtl" streamdown', async () => {
+      const mermaidPlugin = {
+        name: "mermaid" as const,
+        type: "diagram" as const,
+        language: "mermaid",
+        getMermaid: () => ({
+          initialize: vi.fn(),
+          render: vi.fn().mockResolvedValue({ svg: "<svg>Test</svg>" }),
+        }),
+      };
+
+      const { container } = render(
+        <Streamdown dir="rtl" plugins={{ mermaid: mermaidPlugin }}>
+          {"```mermaid\ngraph TD\n    A[Start] --> B[End]\n```"}
+        </Streamdown>
+      );
+
+      // Wait for the lazy mermaid component to resolve its Suspense boundary
+      await waitFor(() => {
+        expect(
+          container.querySelector('[data-streamdown="mermaid-block"]')
+        ).toBeTruthy();
+      });
+
+      const mermaidBlock = container.querySelector(
+        '[data-streamdown="mermaid-block"]'
+      );
+
+      expect(mermaidBlock?.getAttribute("dir")).toBe("ltr");
+    });
+
+    it('keeps blocks as direct children of the root with dir="auto" in streaming mode', () => {
+      const { container } = render(
+        <Streamdown dir="auto">{"Hello\n\nمرحبا"}</Streamdown>
+      );
+      const root = container.firstElementChild as HTMLElement;
+      const children = Array.from(root.children);
+
+      expect(children.map((el) => el.tagName)).toEqual(["P", "P"]);
+      expect(children.map((el) => el.getAttribute("dir"))).toEqual([
+        "ltr",
+        "rtl",
+      ]);
     });
 
     it("does not add dir wrapper when dir is undefined", () => {

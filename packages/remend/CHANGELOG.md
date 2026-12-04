@@ -1,5 +1,66 @@
 # remend
 
+## 1.5.1
+
+### Patch Changes
+
+- 46c12c4: Heal nested link and image brackets in linear time.
+- 44edda9: Cache URL run boundaries and trimmed endpoints across rejected autolink candidates, preventing quadratic scanning of slash-separated HTTP URLs with invalid hostnames during Markdown repair.
+- 3934920: Close the link around an incomplete image, so a streaming linked image (`[![alt](…`) no longer shows a literal `[` before the image placeholder.
+- 44edda9: Leave `_`, `*` and `~` inside bare URLs alone. GFM links `https://example.com/_next` or `www.example.com/_next` as they are, so remend no longer adds a closer for the marker in the URL, which showed up as a stray `_` after the link.
+
+## 1.5.0
+
+### Minor Changes
+
+- 2dc4aa6: Heal emphasis the way CommonMark and GFM parse it
+
+  - Closes only openers that exist, innermost first, within the paragraph, list item or link text that holds them. An open code span closes before the emphasis around it.
+  - Leaves literal markers alone: `**Note:**This`, `*.ts`, `x**2`, `(+, -, *, /)`, fill-in blanks like `______`, and runs after an escaped marker like `\**`. A trailing backslash is escaped so it can't escape the closers.
+  - Stops closing an opener once its line has ended and the next line has started, since models close emphasis on the line that opens it. A stray `*` in code written outside a fence, like `char *name`, no longer italicizes what follows.
+  - Closes an inline code span only within its own block, and never with a closer that would start a fence. A `[` before a complete link stays literal instead of healing a second link.
+  - The `bold`, `italic`, `boldItalic` and `strikethrough` options still apply, but the built-in handlers they controlled are now one `emphasis` handler at priority 30. Custom handlers ordered against the old priorities may need new ones.
+
+### Patch Changes
+
+- ae6fa3b: Support `exactOptionalPropertyTypes`: add `| undefined` to optional props in the public types so possibly-`undefined` values can be forwarded to `<Streamdown>` and `remend` without type errors
+- 04dd684: Skip completed-link searches for brackets already known to be literal, avoiding quadratic work on unmatched bracket prefixes before a completed link.
+- fdc4255: Avoid quadratic emphasis processing for unmatched opening brackets followed by many completed links, including when link and image healing are disabled. Invalidate enclosing brackets in constant time while preserving link and image label scoping.
+- 2dc4aa6: Complete unfinished links and images only in the current block: the paragraph, list item, heading or table row at the end of the text. An unclosed `[` or `](` in an earlier block no longer adds `](streamdown:incomplete-link)` to later text, or drops the text after it.
+- e54bc44: docs: describe the loading placeholder for incomplete images in the README
+- b393921: Stop adding a zero-width space to a dash that starts a new list item after a list item or block quote, which made it show as a stray "-" on the line above.
+- d96e8c0: Stop escaping single tildes inside URLs and HTML tag attributes, so links like `https://example.com/a~b` keep a working address instead of getting a backslash in the middle.
+- 63bd417: Avoid quadratic emphasis gating on messages with many skipped delimiter openers by precomputing content and delimiter lookups and skipping disabled or overlength runs before gating.
+
+## 1.4.0
+
+### Minor Changes
+
+- fdd1351: Rework code-region detection and double-underscore counting.
+
+  A shared single-pass scanner now classifies fences and inline code spans, replacing the per-character rescans that made healing quadratic on delimiter-heavy input. Fence and span detection follows CommonMark, so `~~~` fences, fences inside block quotes and list items, CRLF line endings, and multi-backtick spans are all recognized, and content inside code is never healed as prose.
+
+  Double underscores are counted per maximal run with flanking rules, so identifiers containing `__` (like `snake__case`) no longer invent or swallow emphasis closers.
+
+  Healing is now idempotent. Healed output re-heals to itself, and text-only link mode resolves every unmatched bracket in one call.
+
+### Patch Changes
+
+- cf0ac1c: Stop the incomplete-HTML-tag handler from truncating math expressions.
+
+  `handleIncompleteHtmlTag` guarded against code blocks but not math, so an ordinary
+  comparison inside math — `$$ I = \sum_{j<k} p_j $$` — matched the incomplete-tag
+  pattern and deleted everything from the `<` to the end of the string. The trailing
+  `$$` was then auto-closed by the katex handler, so KaTeX rendered a parse error and
+  the rest of the message never reached the DOM.
+
+  The handler now skips candidates inside math blocks (`$`, `$$`, `\(`, `\[`), matching
+  the guard the emphasis handlers already had. Because the pattern is leftmost-matching,
+  it also walks forward to later candidates instead of bailing out, so a genuine
+  incomplete tag after a math expression is still stripped.
+
+- e0ce123: Incomplete images during streaming now render a loading placeholder instead of being removed entirely. Incomplete images (e.g. `![alt](https://exampl`) are replaced with `![alt](streamdown:incomplete-image)` by remend, and the streamdown `ImageComponent` renders an animated skeleton for this special URL. This mirrors the existing behavior for incomplete links (`streamdown:incomplete-link`). The `streamdown` protocol is allowlisted for `img[src]` in the default sanitize schema so the sentinel survives rehype-sanitize + rehype-harden.
+
 ## 1.3.1
 
 ### Patch Changes

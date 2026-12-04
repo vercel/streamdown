@@ -35,6 +35,17 @@
 }
 
 /*
+ * Respect the user's reduced-motion preference: slideUp and blurIn (and any
+ * custom animation) fall back to the opacity-only fade, so words still
+ * reveal as they stream but nothing moves or blurs.
+ */
+@media (prefers-reduced-motion: reduce) {
+  [data-sd-animate] {
+    animation-name: sd-fadeIn;
+  }
+}
+
+/*
  * List markers (the disc/decimal glyph) are painted by the browser's
  * ::marker pseudo-element, which the animate plugin can't wrap in a
  * span. ::marker also doesn't honor opacity/transform animations, so we

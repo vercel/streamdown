@@ -22,6 +22,7 @@ export const Table = ({
   showCopy = true,
   showDownload = true,
   showFullscreen = true,
+  dir,
   ...props
 }: TableProps) => {
   const cn = useCn();
@@ -44,6 +45,7 @@ export const Table = ({
         "my-4 flex flex-col gap-2 rounded-lg border border-border bg-sidebar p-2"
       )}
       data-streamdown="table-wrapper"
+      dir={dir}
     >
       {hasAnyControl ? (
         <div className={cn("flex items-center justify-end gap-1")}>

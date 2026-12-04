@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import remend from "../src";
-import { countTripleAsterisks } from "../src/emphasis-handlers";
 import {
   isHorizontalRule,
   isWithinHtmlTag,
@@ -33,24 +32,6 @@ describe("bold-italic inside code block", () => {
 
   it("should complete *** outside code block with *** inside", () => {
     expect(remend("```\n***\n```\n***text")).toBe("```\n***\n```\n***text***");
-  });
-});
-
-describe("countTripleAsterisks", () => {
-  it("should count trailing *** at end of text", () => {
-    expect(countTripleAsterisks("text***")).toBe(1);
-  });
-
-  it("should skip *** inside code blocks", () => {
-    expect(countTripleAsterisks("```\n***\n```")).toBe(0);
-  });
-
-  it("should count *** outside but not inside code blocks", () => {
-    expect(countTripleAsterisks("```\n***\n```\n***")).toBe(1);
-  });
-
-  it("should flush pending asterisks before code block toggle", () => {
-    expect(countTripleAsterisks("***```code```")).toBe(1);
   });
 });
 
@@ -93,8 +74,12 @@ describe("link handler edge cases", () => {
     expect(remend("](partial")).toBe("](partial");
   });
 
-  it("should skip image brackets in text-only mode", () => {
-    expect(remend("![img [text", { linkMode: "text-only" })).toBe("![img text");
+  it("should heal an incomplete image exposed in text-only mode", () => {
+    // Stripping the inner bracket exposes an incomplete image, which gets
+    // the placeholder in the same call
+    expect(remend("![img [text", { linkMode: "text-only" })).toBe(
+      "![img text](streamdown:incomplete-image)"
+    );
   });
 
   it("should skip complete links in text-only mode", () => {
@@ -196,9 +181,11 @@ describe("double underscore half-complete in code block", () => {
   });
 });
 
-describe("double underscore half-complete with even pairs", () => {
-  it("should not complete when __ pairs are balanced", () => {
-    expect(remend("__a__ __b__content_")).toBe("__a__ __b__content_");
+describe("double underscore half-complete with word-internal run", () => {
+  it("should complete the opener left unmatched by a word-internal run", () => {
+    // b__content is word-internal, so the __ before b is an unmatched
+    // opener and the trailing _ is its half-typed closer
+    expect(remend("__a__ __b__content_")).toBe("__a__ __b__content__");
   });
 });
 

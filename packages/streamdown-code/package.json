@@ -1,6 +1,6 @@
 {
   "name": "@streamdown/code",
-  "version": "1.1.1",
+  "version": "2.0.1",
   "description": "Shiki syntax highlighting plugin for Streamdown",
   "repository": {
     "type": "git",
@@ -26,18 +26,20 @@
     "node": ">=20"
   },
   "scripts": {
+    "bench": "vitest bench --run > results.txt",
     "build": "tsup",
+    "check-types:exact-optional": "pnpm build && tsc -p tsconfig.exact-optional.json",
     "test": "vitest run",
     "test:coverage": "vitest --coverage run"
   },
   "dependencies": {
-    "shiki": "^4.4.3"
+    "shiki": "^4.6.0"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.12",
     "tsup": "^8.5.1",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.1"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"

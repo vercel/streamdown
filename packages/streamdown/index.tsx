@@ -1,11 +1,16 @@
 "use client";
 
+import { decodeNamedCharacterReference } from "decode-named-character-reference";
 import {
+  type AriaAttributes,
   type ComponentProps,
+  type ComponentType,
   type CSSProperties,
   createContext,
   createElement,
+  type JSX,
   memo,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -22,15 +27,20 @@ import {
   type AnimateOptions,
   type AnimatePlugin,
   type AnimateTimeline,
-  createAnimatePlugin,
   createAnimateTimeline,
+  createRenderAnimatePlugin,
 } from "./lib/animate";
 import { BlockIncompleteContext } from "./lib/block-incomplete-context";
-import { components as defaultComponents } from "./lib/components";
+import { components as builtinComponents } from "./lib/components";
 import { detectTextDirection } from "./lib/detect-direction";
 import { type IconMap, IconProvider } from "./lib/icon-context";
 import { hasIncompleteCodeFence, hasTable } from "./lib/incomplete-code-utils";
-import { type ExtraProps, Markdown, type Options } from "./lib/markdown";
+import {
+  type Components,
+  type ExtraProps,
+  Markdown,
+  type Options,
+} from "./lib/markdown";
 import { parseMarkdownIntoBlocks } from "./lib/parse-blocks";
 import { PluginContext } from "./lib/plugin-context";
 import type {
@@ -43,7 +53,14 @@ import { preprocessCustomTags } from "./lib/preprocess-custom-tags";
 import { preprocessLiteralTagContent } from "./lib/preprocess-literal-tag-content";
 import { rehypeBlockDirection } from "./lib/rehype/block-direction";
 import { rehypeLiteralTagContent } from "./lib/rehype/literal-tag-content";
+import { rehypeRootDirection } from "./lib/rehype/root-direction";
 import { remarkCodeMeta } from "./lib/remark/code-meta";
+import { remarkDisableAutolinkProtocols } from "./lib/remark/disable-autolink-protocols";
+import {
+  advanceStableLength,
+  repairStream,
+  type StreamRepairState,
+} from "./lib/stream-repair";
 import type { CSVSeparator } from "./lib/table/utils";
 import {
   defaultTranslations,
@@ -51,6 +68,7 @@ import {
   TranslationsContext,
 } from "./lib/translations-context";
 import { useAnimationDrain } from "./lib/use-animation-drain";
+import { useCaretHost } from "./lib/use-caret-host";
 import { createCn } from "./lib/utils";
 
 export type { AnimateOptions } from "./lib/animate";
@@ -83,6 +101,8 @@ export type {
   CustomRendererProps,
   DiagramPlugin,
   HighlightOptions,
+  HighlightResult,
+  HighlightToken,
   MathPlugin,
   PluginConfig,
   ThemeInput,
@@ -109,6 +129,53 @@ export {
 } from "./lib/table/utils";
 export type { StreamdownTranslations } from "./lib/translations-context";
 export { defaultTranslations } from "./lib/translations-context";
+
+/**
+ * Element component typed against the real intrinsic props + `ExtraProps`.
+ * Avoids `Components[K]`, whose string index signature collapses props into a
+ * useless intersection (e.g. HTMLHeadingElement & SVGSymbolElement).
+ */
+type DefaultElementComponent<K extends keyof JSX.IntrinsicElements> =
+  ComponentType<JSX.IntrinsicElements[K] & ExtraProps>;
+
+/**
+ * Built-in Streamdown components with known keys required.
+ * Prefer composing these inside custom `components` overrides instead of
+ * re-applying default styles by hand.
+ */
+export interface DefaultComponents {
+  a: DefaultElementComponent<"a">;
+  blockquote: DefaultElementComponent<"blockquote">;
+  code: DefaultElementComponent<"code">;
+  h1: DefaultElementComponent<"h1">;
+  h2: DefaultElementComponent<"h2">;
+  h3: DefaultElementComponent<"h3">;
+  h4: DefaultElementComponent<"h4">;
+  h5: DefaultElementComponent<"h5">;
+  h6: DefaultElementComponent<"h6">;
+  hr: DefaultElementComponent<"hr">;
+  img: DefaultElementComponent<"img">;
+  li: DefaultElementComponent<"li">;
+  ol: DefaultElementComponent<"ol">;
+  p: DefaultElementComponent<"p">;
+  pre: DefaultElementComponent<"pre">;
+  section: DefaultElementComponent<"section">;
+  strong: DefaultElementComponent<"strong">;
+  sub: DefaultElementComponent<"sub">;
+  sup: DefaultElementComponent<"sup">;
+  table: DefaultElementComponent<"table">;
+  tbody: DefaultElementComponent<"tbody">;
+  td: DefaultElementComponent<"td">;
+  th: DefaultElementComponent<"th">;
+  thead: DefaultElementComponent<"thead">;
+  tr: DefaultElementComponent<"tr">;
+  ul: DefaultElementComponent<"ul">;
+}
+
+export const defaultComponents = builtinComponents as DefaultComponents;
+
+// Matches lowercase HTML / custom tag names (first char is a-z)
+const LOWERCASE_TAG_PATTERN = /^[a-z]/;
 
 // Patterns for HTML indentation normalization
 // Matches if content starts with an HTML tag (possibly with leading whitespace)
@@ -143,8 +210,8 @@ export type DownloadControlConfig = boolean | { filename: string };
 export type CopyControlConfig =
   | boolean
   | {
-      onCopy?: () => void;
-      onError?: (error: Error) => void;
+      onCopy?: (() => void) | undefined;
+      onError?: ((error: Error) => void) | undefined;
     };
 
 export type ControlsConfig =
@@ -153,26 +220,29 @@ export type ControlsConfig =
       table?:
         | boolean
         | {
-            copy?: boolean;
-            csvSeparator?: CSVSeparator;
-            download?: DownloadControlConfig;
-            fullscreen?: boolean;
-          };
+            copy?: boolean | undefined;
+            csvSeparator?: CSVSeparator | undefined;
+            download?: DownloadControlConfig | undefined;
+            fullscreen?: boolean | undefined;
+          }
+        | undefined;
       code?:
         | boolean
         | {
-            copy?: CopyControlConfig;
-            download?: DownloadControlConfig;
-          };
+            copy?: CopyControlConfig | undefined;
+            download?: DownloadControlConfig | undefined;
+          }
+        | undefined;
       mermaid?:
         | boolean
         | {
-            download?: DownloadControlConfig;
-            copy?: CopyControlConfig;
-            fullscreen?: boolean;
-            panZoom?: boolean;
-          };
-      image?: boolean | { download?: boolean };
+            download?: DownloadControlConfig | undefined;
+            copy?: CopyControlConfig | undefined;
+            fullscreen?: boolean | undefined;
+            panZoom?: boolean | undefined;
+          }
+        | undefined;
+      image?: boolean | { download?: boolean | undefined } | undefined;
     };
 
 export interface LinkSafetyModalProps {
@@ -184,26 +254,27 @@ export interface LinkSafetyModalProps {
 
 export interface LinkSafetyConfig {
   enabled: boolean;
-  onLinkCheck?: (url: string) => Promise<boolean> | boolean;
-  renderModal?: (props: LinkSafetyModalProps) => React.ReactNode;
+  onLinkCheck?: ((url: string) => Promise<boolean> | boolean) | undefined;
+  renderModal?: ((props: LinkSafetyModalProps) => React.ReactNode) | undefined;
 }
 
 export interface MermaidErrorComponentProps {
+  cause?: unknown;
   chart: string;
   error: string;
   retry: () => void;
 }
 
 export interface MermaidOptions {
-  config?: MermaidConfig;
-  errorComponent?: React.ComponentType<MermaidErrorComponentProps>;
+  config?: MermaidConfig | undefined;
+  errorComponent?: React.ComponentType<MermaidErrorComponentProps> | undefined;
 }
 
 export type AllowedTags = Record<string, string[]>;
 export type PortalTarget = HTMLElement | null | (() => HTMLElement | null);
 
 export type StreamdownProps = Options & {
-  mode?: "static" | "streaming";
+  mode?: "static" | "streaming" | undefined;
   /**
    * Text direction. `"ltr"` / `"rtl"` force a single direction.
    * `"auto"` detects direction per block: in streaming mode via parsed
@@ -213,39 +284,66 @@ export type StreamdownProps = Options & {
    * first-strong as the tie-breaker; fenced/inline code is excluded from
    * the evidence and code blocks are always rendered LTR.
    */
-  dir?: "auto" | "ltr" | "rtl";
-  BlockComponent?: React.ComponentType<BlockProps>;
-  parseMarkdownIntoBlocksFn?: (markdown: string) => string[];
-  parseIncompleteMarkdown?: boolean;
+  dir?: "auto" | "ltr" | "rtl" | undefined;
+  BlockComponent?: React.ComponentType<BlockProps> | undefined;
+  parseMarkdownIntoBlocksFn?: ((markdown: string) => string[]) | undefined;
+  parseIncompleteMarkdown?: boolean | undefined;
   /** Normalize HTML block indentation to prevent 4+ spaces being treated as code blocks. @default false */
-  normalizeHtmlIndentation?: boolean;
-  className?: string;
-  shikiTheme?: [ThemeInput, ThemeInput];
-  mermaid?: MermaidOptions;
+  normalizeHtmlIndentation?: boolean | undefined;
+  className?: string | undefined;
+  shikiTheme?: [ThemeInput, ThemeInput] | undefined;
+  mermaid?: MermaidOptions | undefined;
   /**
    * Max height for fenced code blocks. Numbers are treated as px.
    * Set to `0` or `Infinity` to disable. @default 400
    */
-  codeBlockMaxHeight?: number | string;
-  controls?: ControlsConfig;
-  isAnimating?: boolean;
+  codeBlockMaxHeight?: number | string | undefined;
+  controls?: ControlsConfig | undefined;
+  isAnimating?: boolean | undefined;
   /**
    * Max height for tables. Numbers are treated as px.
    * Set to `0` or `Infinity` to disable. @default 300
    */
-  tableMaxHeight?: number | string;
-  animated?: boolean | AnimateOptions;
-  caret?: keyof typeof carets;
-  plugins?: PluginConfig;
-  remend?: RemendOptions;
-  linkSafety?: LinkSafetyConfig;
+  tableMaxHeight?: number | string | undefined;
+  animated?: boolean | AnimateOptions | undefined;
+  caret?: keyof typeof carets | undefined;
+  plugins?: PluginConfig | undefined;
+  remend?: RemendOptions | undefined;
+  linkSafety?: LinkSafetyConfig | undefined;
   /**
    * DOM node for Streamdown overlays, or a function returning one.
    * Defaults to `document.body`.
    */
-  portal?: PortalTarget;
+  portal?: PortalTarget | undefined;
   /** Custom tags to allow through sanitization with their permitted attributes */
-  allowedTags?: AllowedTags;
+  allowedTags?: AllowedTags | undefined;
+  /**
+   * Fallback component for HTML tags or `allowedTags` entries that have no
+   * matching key in the `components` map. Built-in and explicit `components`
+   * entries always win — this does not replace the default Tailwind renderers.
+   *
+   * When set, it applies to:
+   * - Custom tags declared via `allowedTags` that have no matching key in
+   *   `components`.
+   * - Standard HTML tags absent from both the built-in map and `components`
+   *   (e.g. `<span>`, `<em>`, `<div>`, `<br>`).
+   *
+   * @example
+   * ```tsx
+   * // Render missing map entries / allowedTags via a pass-through
+   * <Streamdown
+   *   allowedTags={{ mention: ["user_id"] }}
+   *   fallbackComponent={({ node, children, ...props }) =>
+   *     createElement(node!.tagName, props, children)
+   *   }
+   * >
+   *   {markdown}
+   * </Streamdown>
+   * ```
+   */
+  fallbackComponent?:
+    | React.ComponentType<Record<string, unknown> & ExtraProps>
+    | undefined;
   /**
    * Tags whose children should be treated as plain text (no markdown parsing).
    * Useful for mention/entity tags in AI UIs where child content is a data
@@ -261,29 +359,172 @@ export type StreamdownProps = Options & {
    * </Streamdown>
    * ```
    */
-  literalTagContent?: string[];
+  literalTagContent?: string[] | undefined;
+  /**
+   * Disable GFM / CommonMark autolinking for specific URL protocols (e.g. bare
+   * email addresses become `mailto:` autolinks). Accepts protocol names with
+   * or without a trailing colon, case-insensitive (`"mailto"` and `"mailto:"`
+   * are equivalent). Only affects autolinks (bare URLs/emails and `<...>`
+   * forms) — explicit markdown links (`[text](url)`), including cases where
+   * the label reconstructs the URL, are left as links.
+   *
+   * @example
+   * ```tsx
+   * <Streamdown disableAutolinkProtocols={["mailto"]}>
+   *   {"Contact us at hello@example.com"}
+   * </Streamdown>
+   * ```
+   */
+  disableAutolinkProtocols?: string[] | undefined;
   /** Override UI strings for i18n / custom labels */
-  translations?: Partial<StreamdownTranslations>;
+  translations?: Partial<StreamdownTranslations> | undefined;
   /** Custom icons to override the default icons used in controls */
-  icons?: Partial<IconMap>;
+  icons?: Partial<IconMap> | undefined;
   /** Tailwind CSS prefix to prepend to all utility classes (e.g. `"tw"` produces `tw:flex` instead of `flex`). Enables Tailwind v4's `prefix()` support. Note: user-supplied `className` values are also prefixed. */
-  prefix?: string;
+  prefix?: string | undefined;
   /** Show line numbers in code blocks. @default true */
-  lineNumbers?: boolean;
+  lineNumbers?: boolean | undefined;
+  /**
+   * Code fence languages rendered verbatim as plain monospace text, without
+   * syntax highlighting, line numbers or controls. Useful for ASCII / Unicode
+   * box-drawing diagrams where column alignment matters.
+   * Custom renderers and the Mermaid plugin take precedence for matching languages.
+   * @default []
+   */
+  codeBlockRawLanguages?: string[] | undefined;
   /** Called when isAnimating transitions from false to true. Suppressed in mode="static". */
-  onAnimationStart?: () => void;
+  onAnimationStart?: (() => void) | undefined;
   /** Called when isAnimating transitions from true to false. Suppressed in mode="static". */
-  onAnimationEnd?: () => void;
-};
+  onAnimationEnd?: (() => void) | undefined;
+  /** `data-*` attributes, like `aria-*` attributes, are set on the root element. */
+  [dataAttribute: `data-${string}`]:
+    | string
+    | number
+    | bigint
+    | boolean
+    | null
+    | undefined;
+} & AriaAttributes;
+
+const CLOBBER_PREFIX = "user-content-";
+
+interface HastNode {
+  children?: HastNode[];
+  properties?: { id?: unknown; href?: unknown };
+  type?: string;
+}
+
+interface UndoubleClobberPrefixOptions {
+  /**
+   * Raw HTML ids declared elsewhere in the document. Streaming renders each
+   * block separately, so a link can point at an id that lives in another block.
+   */
+  ids?: ReadonlySet<string>;
+}
+
+const RAW_HTML_ID_PATTERN = /\sid\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+const CHARACTER_REFERENCE_PATTERN =
+  /&(?:#(\d+)|#x([\da-f]+)|([a-z][\da-z]*));/gi;
+
+/** Decode HTML character references (`&amp;`, `&#233;`, `&#xe9;`) in an attribute value. */
+function decodeCharacterReferences(value: string): string {
+  return value.replace(
+    CHARACTER_REFERENCE_PATTERN,
+    (reference, decimal, hex, name) => {
+      if (name) {
+        return decodeNamedCharacterReference(name) || reference;
+      }
+      const codePoint = Number.parseInt(decimal ?? hex, decimal ? 10 : 16);
+      return codePoint > 0 && codePoint <= 0x10_ff_ff
+        ? String.fromCodePoint(codePoint)
+        : reference;
+    }
+  );
+}
+
+/** Decode a percent-encoded URL fragment, falling back to the raw value. */
+function decodeFragment(fragment: string): string {
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
+}
+
+/** Collect the ids declared by raw HTML attributes in a markdown document. */
+function collectRawHtmlIds(markdown: string): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (!markdown.includes("id")) {
+    return ids;
+  }
+  for (const match of markdown.matchAll(RAW_HTML_ID_PATTERN)) {
+    const id = match[1] ?? match[2] ?? match[3];
+    if (id) {
+      ids.add(decodeCharacterReferences(id));
+    }
+  }
+  return ids;
+}
+
+/**
+ * Normalize sanitized ids and keep fragment links aligned with their targets.
+ * Only links whose target was clobbered are rewritten; every other `#` link
+ * (hash routes, anchors to ids the host app owns) is left as written.
+ */
+function rehypeUndoubleClobberPrefix(options?: UndoubleClobberPrefixOptions) {
+  const doubled = `${CLOBBER_PREFIX}${CLOBBER_PREFIX}`;
+  const visit = (node: HastNode, targets: Set<string>) => {
+    const properties = node.type === "element" ? node.properties : undefined;
+    if (typeof properties?.id === "string") {
+      const id = properties.id.startsWith(doubled)
+        ? properties.id.slice(CLOBBER_PREFIX.length)
+        : properties.id;
+      properties.id = id;
+      if (id.startsWith(CLOBBER_PREFIX)) {
+        targets.add(id.slice(CLOBBER_PREFIX.length));
+      }
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        visit(child, targets);
+      }
+    }
+  };
+  const rewrite = (node: HastNode, targets: Set<string>) => {
+    // Fragment targets are sanitized too. Rewrite only when the target id was
+    // clobbered (in this tree, or in another streaming block). Links that are
+    // already prefixed, such as footnote refs, are left alone.
+    if (
+      node.type === "element" &&
+      typeof node.properties?.href === "string" &&
+      node.properties.href.startsWith("#") &&
+      node.properties.href.length > 1 &&
+      !node.properties.href.startsWith(`#${CLOBBER_PREFIX}`) &&
+      // Hrefs are percent-encoded (non-ASCII ids), while ids are not.
+      (targets.has(decodeFragment(node.properties.href.slice(1))) ||
+        options?.ids?.has(decodeFragment(node.properties.href.slice(1))))
+    ) {
+      node.properties.href = `#${CLOBBER_PREFIX}${node.properties.href.slice(1)}`;
+    }
+    if (Array.isArray(node.children)) {
+      for (const child of node.children) {
+        rewrite(child, targets);
+      }
+    }
+  };
+  return (tree: HastNode) => {
+    // Keep tree-local additions separate: never copy or mutate the shared IDs.
+    const targets = new Set<string>();
+    visit(tree, targets);
+    rewrite(tree, targets);
+  };
+}
 
 const defaultSanitizeSchema = {
   ...defaultSchema,
-  // remark-rehype already prefixes footnote ids and backref hrefs with
-  // `user-content-` (its default `clobberPrefix`). hast-util-sanitize's default
-  // `clobberPrefix` is also `user-content-`, which would double-prefix ids like
-  // `user-content-user-content-fn-1` while leaving the (already-prefixed) href
-  // pointing at the un-doubled anchor. Disable it here to avoid the mismatch.
-  clobberPrefix: "",
+  // Keep the default `user-content-` clobberPrefix so raw HTML ids (from
+  // rehype-raw) cannot clobber `window`. remark-rehype already prefixes
+  // footnote ids; `rehypeUndoubleClobberPrefix` strips the doubled prefix.
   protocols: {
     ...defaultSchema.protocols,
     // `streamdown:` is the remend sentinel scheme for incomplete links/images
@@ -300,6 +541,7 @@ const defaultSanitizeSchema = {
 export const defaultRehypePlugins: Record<string, Pluggable> = {
   raw: rehypeRaw,
   sanitize: [rehypeSanitize, defaultSanitizeSchema],
+  undoubleClobberPrefix: rehypeUndoubleClobberPrefix,
   harden: [
     harden,
     {
@@ -330,18 +572,26 @@ const carets = {
 export interface StreamdownContextType {
   /** Max height for fenced code blocks. @default 400 */
   codeBlockMaxHeight: number | string;
+  /** Code fence languages rendered verbatim without highlighting. */
+  codeBlockRawLanguages?: string[] | undefined;
   controls: ControlsConfig;
   isAnimating: boolean;
   /** Show line numbers in code blocks. @default true */
   lineNumbers: boolean;
-  linkSafety?: LinkSafetyConfig;
-  mermaid?: MermaidOptions;
+  linkSafety?: LinkSafetyConfig | undefined;
+  mermaid?: MermaidOptions | undefined;
   mode: "static" | "streaming";
-  portal?: PortalTarget;
+  portal?: PortalTarget | undefined;
   shikiTheme: [ThemeInput, ThemeInput];
   /** Max height for tables. @default 300 */
   tableMaxHeight: number | string;
 }
+
+const serializeLanguages = (languages?: string[]): string =>
+  languages?.length ? JSON.stringify(languages) : "";
+
+const parseLanguages = (key: string): string[] | undefined =>
+  key ? JSON.parse(key) : undefined;
 
 const defaultShikiTheme: [ThemeInput, ThemeInput] = [
   "github-light",
@@ -377,9 +627,25 @@ export type BlockProps = Options & {
   /** Whether this block is incomplete (still being streamed) */
   isIncomplete: boolean;
   /** Resolved text direction for this block */
-  dir?: "ltr" | "rtl";
+  dir?: "ltr" | "rtl" | undefined;
   /** Animate plugin instance for tracking previous content length */
-  animatePlugin?: AnimatePlugin | null;
+  animatePlugin?: AnimatePlugin | null | undefined;
+};
+
+const sameComponents = (
+  prev: Options["components"],
+  next: Options["components"]
+): boolean => {
+  if (prev === next) {
+    return true;
+  }
+  const prevKeys = Object.keys(prev ?? {});
+  return (
+    prevKeys.length === Object.keys(next ?? {}).length &&
+    prevKeys.every(
+      (key) => Object.hasOwn(next ?? {}, key) && prev?.[key] === next?.[key]
+    )
+  );
 };
 
 export const Block = memo(
@@ -414,17 +680,26 @@ export const Block = memo(
         ? normalizeHtmlIndentation(content)
         : content;
 
-    const inner = <Markdown {...props}>{normalizedContent}</Markdown>;
+    // Apply `dir` to the rendered top-level elements rather than wrapping the
+    // block in an extra element, so the root's direct-child selectors
+    // (spacing, first/last-child, caret) keep matching the real block elements.
+    const { rehypePlugins: userRehypePlugins } = props;
+    const rehypePlugins = useMemo<Options["rehypePlugins"]>(
+      () =>
+        dir
+          ? [
+              ...(userRehypePlugins ?? []),
+              [rehypeRootDirection, { dir }] as Pluggable,
+            ]
+          : userRehypePlugins,
+      [userRehypePlugins, dir]
+    );
 
     return (
       <BlockIncompleteContext.Provider value={isIncomplete}>
-        {dir ? (
-          <div dir={dir} style={{ display: "contents" }}>
-            {inner}
-          </div>
-        ) : (
-          inner
-        )}
+        <Markdown {...props} rehypePlugins={rehypePlugins}>
+          {normalizedContent}
+        </Markdown>
       </BlockIncompleteContext.Provider>
     );
   },
@@ -451,22 +726,8 @@ export const Block = memo(
       return false;
     }
 
-    // Check if components object changed (shallow comparison)
-    if (prevProps.components !== nextProps.components) {
-      // If references differ, check if keys are the same
-      const prevKeys = Object.keys(prevProps.components || {});
-      const nextKeys = Object.keys(nextProps.components || {});
-
-      if (prevKeys.length !== nextKeys.length) {
-        return false;
-      }
-      if (
-        prevKeys.some(
-          (key) => prevProps.components?.[key] !== nextProps.components?.[key]
-        )
-      ) {
-        return false;
-      }
+    if (!sameComponents(prevProps.components, nextProps.components)) {
+      return false;
     }
 
     // Check if rehypePlugins changed (reference comparison)
@@ -490,6 +751,41 @@ export const Block = memo(
 );
 
 Block.displayName = "Block";
+
+// TypeScript accepts any `data-*` or `aria-*` prop on a component, so these
+// have to be picked out of the rest props to reach the DOM.
+const getRootAttributes = (props: object): Record<string, unknown> => {
+  const attributes: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(props)) {
+    if (name.startsWith("data-") || name.startsWith("aria-")) {
+      attributes[name] = value;
+    }
+  }
+  return attributes;
+};
+
+// `dir="auto"` resolves per block, so the root container only carries an
+// explicit direction and the blocks inherit it.
+const resolveRootDir = (
+  dir: StreamdownProps["dir"]
+): "ltr" | "rtl" | undefined => (dir === "auto" ? undefined : dir);
+
+const sameRootAttributes = (
+  prevProps: StreamdownProps,
+  nextProps: StreamdownProps
+): boolean => {
+  const prevAttributes = getRootAttributes(prevProps);
+  const nextAttributes = getRootAttributes(nextProps);
+  const names = Object.keys(prevAttributes);
+  return (
+    names.length === Object.keys(nextAttributes).length &&
+    names.every(
+      (name) =>
+        Object.hasOwn(nextAttributes, name) &&
+        prevAttributes[name] === nextAttributes[name]
+    )
+  );
+};
 
 export const Streamdown = memo(
   ({
@@ -517,8 +813,11 @@ export const Streamdown = memo(
     linkSafety = defaultLinkSafetyConfig,
     portal,
     lineNumbers = true,
+    codeBlockRawLanguages,
     allowedTags,
+    fallbackComponent,
     literalTagContent,
+    disableAutolinkProtocols,
     translations,
     icons: iconOverrides,
     prefix,
@@ -528,6 +827,7 @@ export const Streamdown = memo(
   }: StreamdownProps) => {
     // All hooks must be called before any conditional returns
     const generatedId = useId();
+    const rootAttributes = getRootAttributes(props);
 
     const prefixedCn = useMemo(() => createCn(prefix), [prefix]);
 
@@ -572,14 +872,32 @@ export const Streamdown = memo(
 
     // Apply remend to fix incomplete markdown BEFORE parsing into blocks
     // This prevents partial list items from being interpreted as setext headings
+    // Tail-bounded repair state for this message. It is checked against each
+    // input, so a render React discards cannot affect a later one.
+    const streamRepairRef = useRef<StreamRepairState | null>(null);
     const processedChildren = useMemo(() => {
       if (typeof children !== "string") {
         return "";
       }
-      let result =
-        mode === "streaming" && shouldParseIncompleteMarkdown
-          ? remend(children, remendOptions)
-          : children;
+      let result = children;
+      if (mode === "streaming" && shouldParseIncompleteMarkdown) {
+        // Block offsets come from the default parser and must match the
+        // repaired text, so custom parsers and tag preprocessing repair whole.
+        const canRepairTail =
+          parseMarkdownIntoBlocksFn === parseMarkdownIntoBlocks &&
+          !literalTagContent?.length &&
+          allowedTagNames.length === 0;
+        if (canRepairTail) {
+          streamRepairRef.current = repairStream(
+            streamRepairRef.current,
+            children,
+            remendOptions
+          );
+          result = streamRepairRef.current.repaired;
+        } else {
+          result = remend(children, remendOptions);
+        }
+      }
 
       // Escape markdown metacharacters inside literal-tag-content tags so that
       // children are rendered as plain text rather than parsed as markdown.
@@ -604,12 +922,17 @@ export const Streamdown = memo(
       remendOptions,
       allowedTagNames,
       literalTagContent,
+      parseMarkdownIntoBlocksFn,
     ]);
 
-    const blocks = useMemo(
-      () => parseMarkdownIntoBlocksFn(processedChildren),
-      [processedChildren, parseMarkdownIntoBlocksFn]
-    );
+    const blocks = useMemo(() => {
+      const parsed = parseMarkdownIntoBlocksFn(processedChildren);
+      const repair = streamRepairRef.current;
+      if (repair?.repaired === processedChildren) {
+        advanceStableLength(repair, parsed);
+      }
+      return parsed;
+    }, [processedChildren, parseMarkdownIntoBlocksFn]);
 
     // Render blocks directly. The previous displayBlocks + useTransition path
     // could be starved by sibling urgent updates when animated was off (#550),
@@ -714,10 +1037,14 @@ export const Streamdown = memo(
       }
     });
 
+    // Stable key so inline arrays don't defeat memoization.
+    const rawLanguagesKey = serializeLanguages(codeBlockRawLanguages);
+
     // Combined context value - single object reduces React tree overhead
     const contextValue = useMemo<StreamdownContextType>(
       () => ({
         codeBlockMaxHeight,
+        codeBlockRawLanguages: parseLanguages(rawLanguagesKey),
         shikiTheme:
           shikiTheme ?? plugins?.code?.getThemes() ?? defaultShikiTheme,
         controls,
@@ -731,6 +1058,7 @@ export const Streamdown = memo(
       }),
       [
         codeBlockMaxHeight,
+        rawLanguagesKey,
         shikiTheme,
         controls,
         isAnimating,
@@ -761,13 +1089,15 @@ export const Streamdown = memo(
     const mergedComponents = useMemo(() => {
       const { inlineCode, ...userComponents } = components ?? {};
 
-      const merged = {
-        ...defaultComponents,
+      const merged: Record<string, unknown> = {
+        ...builtinComponents,
         ...userComponents,
       };
 
       if (inlineCode) {
-        const BlockCode = merged.code;
+        const BlockCode = merged.code as
+          | ComponentType<ComponentProps<"code"> & ExtraProps>
+          | undefined;
         merged.code = (props: ComponentProps<"code"> & ExtraProps) => {
           const isInline = !("data-block" in props);
           if (isInline) {
@@ -777,8 +1107,56 @@ export const Streamdown = memo(
         };
       }
 
-      return merged;
-    }, [components]);
+      if (fallbackComponent) {
+        // Eagerly register fallbackComponent for allowedTags entries that have
+        // no explicit component in the user-supplied `components` map.
+        if (allowedTags) {
+          for (const tag of Object.keys(allowedTags)) {
+            if (!Object.hasOwn(merged, tag)) {
+              merged[tag] = fallbackComponent;
+            }
+          }
+        }
+
+        // Wrap in a Proxy so any other tag not explicitly covered (e.g. HTML
+        // tags absent from defaultComponents like <span>, <em>, <div>)
+        // also uses fallbackComponent instead of rendering as a bare intrinsic
+        // element. hast-util-to-jsx-runtime resolves components via
+        // hasOwnProperty (own.call), so we intercept getOwnPropertyDescriptor
+        // as well as get to satisfy both the presence check and the lookup.
+        const fallbackDesc: PropertyDescriptor = {
+          configurable: true,
+          enumerable: false,
+          value: fallbackComponent,
+          writable: false,
+        };
+        return new Proxy(merged as Components, {
+          getOwnPropertyDescriptor(target, prop) {
+            const ownProp = Object.getOwnPropertyDescriptor(target, prop);
+            if (ownProp) {
+              return ownProp;
+            }
+            // Intercept lowercase HTML / custom tag names only.
+            if (typeof prop === "string" && LOWERCASE_TAG_PATTERN.test(prop)) {
+              return fallbackDesc;
+            }
+            return undefined;
+          },
+          get(target, prop, receiver) {
+            if (
+              typeof prop === "string" &&
+              LOWERCASE_TAG_PATTERN.test(prop) &&
+              !Object.hasOwn(target, prop)
+            ) {
+              return fallbackComponent;
+            }
+            return Reflect.get(target, prop, receiver);
+          },
+        });
+      }
+
+      return merged as Components;
+    }, [components, fallbackComponent, allowedTags]);
 
     // Merge plugin remark plugins (math, cjk)
     // Order: CJK before -> default (remarkGfm) -> CJK after -> math
@@ -790,6 +1168,16 @@ export const Streamdown = memo(
       }
       // Default plugins (includes remarkGfm)
       result = [...result, ...remarkPlugins];
+      // Optionally strip GFM autolink-literal links for disabled protocols
+      // (e.g. mailto). Runs right after remarkGfm since it inspects the
+      // link nodes remarkGfm's autolink-literal extension creates. Skipped
+      // entirely when unset so default behavior/pipeline is unchanged.
+      if (disableAutolinkProtocols && disableAutolinkProtocols.length > 0) {
+        result = [
+          ...result,
+          [remarkDisableAutolinkProtocols, disableAutolinkProtocols],
+        ];
+      }
       // CJK plugins that must run AFTER remarkGfm (e.g., autolink boundary)
       if (plugins?.cjk) {
         result = [...result, ...plugins.cjk.remarkPluginsAfter];
@@ -799,7 +1187,25 @@ export const Streamdown = memo(
         result = [...result, plugins.math.remarkPlugin];
       }
       return result;
-    }, [remarkPlugins, plugins?.math, plugins?.cjk]);
+    }, [remarkPlugins, plugins?.math, plugins?.cjk, disableAutolinkProtocols]);
+
+    // Raw HTML ids are clobbered per block; share them document-wide so links
+    // in one streaming block still reach targets declared in another.
+    const rawHtmlIdsKey = useMemo(
+      () => JSON.stringify([...collectRawHtmlIds(processedChildren)]),
+      [processedChildren]
+    );
+    const undoubleClobberPrefixPlugin = useMemo<Pluggable>(() => {
+      const ids: ReadonlySet<string> = new Set<string>(
+        JSON.parse(rawHtmlIdsKey)
+      );
+      if (ids.size === 0) {
+        return defaultRehypePlugins.undoubleClobberPrefix;
+      }
+      // Capture the lookup in a stable plugin instead of plugin options:
+      // processor cache keys must not serialize every ID for every block.
+      return () => rehypeUndoubleClobberPrefix({ ids });
+    }, [rawHtmlIdsKey]);
 
     const mergedRehypePlugins = useMemo(() => {
       let result = rehypePlugins;
@@ -825,8 +1231,20 @@ export const Streamdown = memo(
         result = [
           defaultRehypePlugins.raw,
           [rehypeSanitize, extendedSchema],
+          defaultRehypePlugins.undoubleClobberPrefix,
           defaultRehypePlugins.harden,
         ];
+      }
+
+      if (
+        undoubleClobberPrefixPlugin !==
+        defaultRehypePlugins.undoubleClobberPrefix
+      ) {
+        result = result.map((plugin) =>
+          plugin === defaultRehypePlugins.undoubleClobberPrefix
+            ? undoubleClobberPrefixPlugin
+            : plugin
+        );
       }
 
       if (literalTagContent && literalTagContent.length > 0) {
@@ -852,7 +1270,18 @@ export const Streamdown = memo(
       literalTagContent,
       dir,
       mode,
+      undoubleClobberPrefixPlugin,
     ]);
+
+    const style = useMemo(
+      () =>
+        caret && isAnimating
+          ? ({
+              "--streamdown-caret": `"${carets[caret]}"`,
+            } as CSSProperties)
+          : undefined,
+      [caret, isAnimating]
+    );
 
     const shouldHideCaret = useMemo(() => {
       if (!isAnimating || blocksToRender.length === 0) {
@@ -862,14 +1291,14 @@ export const Streamdown = memo(
       return hasIncompleteCodeFence(lastBlock) || hasTable(lastBlock);
     }, [isAnimating, blocksToRender]);
 
-    const style = useMemo(
-      () =>
-        caret && isAnimating && !shouldHideCaret
-          ? ({
-              "--streamdown-caret": `"${carets[caret]}"`,
-            } as CSSProperties)
-          : undefined,
-      [caret, isAnimating, shouldHideCaret]
+    const { containerRef, showCaret } = useCaretHost(shouldHideCaret);
+
+    const rootRef = useCallback(
+      (node: HTMLDivElement | null) => {
+        animationContainerRef.current = node;
+        containerRef.current = node;
+      },
+      [animationContainerRef, containerRef]
     );
 
     const getBlockPlugins = (
@@ -887,7 +1316,7 @@ export const Streamdown = memo(
               ? (animated as AnimateOptions)
               : ({} as AnimateOptions);
           const { maxBacklogMs: _, ...pluginOpts } = rawOpts;
-          blockAnimatePluginsRef.current[index] = createAnimatePlugin({
+          blockAnimatePluginsRef.current[index] = createRenderAnimatePlugin({
             ...pluginOpts,
             timeline: animateTimelineRef.current,
           });
@@ -924,12 +1353,13 @@ export const Streamdown = memo(
               <IconProvider icons={iconOverrides}>
                 <PrefixContext.Provider value={prefixedCn}>
                   <div
+                    {...rootAttributes}
                     className={prefixedCn(
                       // Use [&>*] arbitrary variant syntax for Tailwind v3 + v4 compat (v3 lacks the *: variant)
                       "space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
                       className
                     )}
-                    dir={dir === "auto" ? undefined : dir}
+                    dir={resolveRootDir(dir)}
                   >
                     <Markdown
                       components={mergedComponents}
@@ -956,15 +1386,17 @@ export const Streamdown = memo(
             <IconProvider icons={iconOverrides}>
               <PrefixContext.Provider value={prefixedCn}>
                 <div
+                  {...rootAttributes}
                   className={prefixedCn(
                     // Use [&>*] arbitrary variant syntax for Tailwind v3 + v4 compat (v3 lacks the *: variant)
                     "space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
-                    caret && !shouldHideCaret
-                      ? "[&>*:last-child]:after:inline [&>*:last-child]:after:align-baseline [&>*:last-child]:after:content-[var(--streamdown-caret)]"
+                    caret && showCaret
+                      ? "[&>*:last-child:not([data-sd-caret-hidden])]:after:inline [&>*:last-child:not([data-sd-caret-hidden])]:after:align-baseline [&>*:last-child:not([data-sd-caret-hidden])]:after:content-[var(--streamdown-caret)]"
                       : null,
                     className
                   )}
-                  ref={animationContainerRef}
+                  dir={resolveRootDir(dir)}
+                  ref={rootRef}
                   style={style}
                 >
                   {blocksToRender.length === 0 && caret && isAnimating && (
@@ -983,10 +1415,7 @@ export const Streamdown = memo(
                         animatePlugin={blockAnimatePlugin}
                         components={mergedComponents}
                         content={block}
-                        dir={
-                          blockDirections?.[index] ??
-                          (dir !== "auto" ? dir : undefined)
-                        }
+                        dir={blockDirections?.[index]}
                         index={index}
                         isIncomplete={isIncomplete}
                         key={blockKeys[index]}
@@ -1012,6 +1441,7 @@ export const Streamdown = memo(
   },
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
+    sameComponents(prevProps.components, nextProps.components) &&
     prevProps.shikiTheme === nextProps.shikiTheme &&
     prevProps.isAnimating === nextProps.isAnimating &&
     prevProps.animated === nextProps.animated &&
@@ -1020,13 +1450,18 @@ export const Streamdown = memo(
     prevProps.className === nextProps.className &&
     prevProps.linkSafety === nextProps.linkSafety &&
     prevProps.lineNumbers === nextProps.lineNumbers &&
+    JSON.stringify(prevProps.codeBlockRawLanguages) ===
+      JSON.stringify(nextProps.codeBlockRawLanguages) &&
     prevProps.codeBlockMaxHeight === nextProps.codeBlockMaxHeight &&
     prevProps.tableMaxHeight === nextProps.tableMaxHeight &&
     prevProps.normalizeHtmlIndentation === nextProps.normalizeHtmlIndentation &&
     prevProps.literalTagContent === nextProps.literalTagContent &&
+    prevProps.disableAutolinkProtocols === nextProps.disableAutolinkProtocols &&
     JSON.stringify(prevProps.translations) ===
       JSON.stringify(nextProps.translations) &&
     prevProps.prefix === nextProps.prefix &&
-    prevProps.dir === nextProps.dir
+    prevProps.dir === nextProps.dir &&
+    prevProps.fallbackComponent === nextProps.fallbackComponent &&
+    sameRootAttributes(prevProps, nextProps)
 );
 Streamdown.displayName = "Streamdown";
