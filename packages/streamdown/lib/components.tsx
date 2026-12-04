@@ -1152,8 +1152,12 @@ export const components: Options["components"] = {
   blockquote: MemoBlockquote,
   code: MemoCode,
   img: MemoImg,
-  pre: ({ children, node: _node, ...props }) => (
-    <div {...props}>
+  // The wrapper carries the animate plugin's fade for the whole code block.
+  // Props can't move onto the child: CodeBlock forwards them to its body, which
+  // Suspense swaps when highlighting resolves, and Mermaid/custom renderers drop
+  // them. It is always rendered so toggling animation doesn't remount the block.
+  pre: ({ children, node: _node, ref: _ref, ...props }) => (
+    <div {...(props as HTMLAttributes<HTMLDivElement>)}>
       {isValidElement(children)
         ? cloneElement(children, { "data-block": "true" })
         : children}
