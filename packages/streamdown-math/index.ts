@@ -1,8 +1,8 @@
 "use client";
 
-import rehypeKatex from "rehype-katex";
-import remarkMath from "remark-math";
 import type { Pluggable } from "unified";
+import rehypeKatex from "./rehype-katex";
+import remarkMath from "./remark-math";
 
 /**
  * Plugin for math rendering (KaTeX)
