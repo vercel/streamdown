@@ -9,8 +9,11 @@
  */
 
 import { act, render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { StrictMode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Streamdown } from "../index";
+
+afterEach(() => vi.restoreAllMocks());
 
 const animated = {
   animation: "fadeIn" as const,
@@ -66,6 +69,59 @@ describe("void element animation (React render)", () => {
   });
 });
 
+interface MockAnimation {
+  animationName: string;
+  effect: { getComputedTiming: () => { endTime: number } };
+  finished: Promise<void>;
+  playState: string;
+}
+
+// jsdom has no Web Animations API, so the drain reads whatever we install.
+function pendingAnimation(): {
+  animation: MockAnimation;
+  finish: () => void;
+} {
+  let finish: () => void = () => undefined;
+  const finished = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  return {
+    animation: {
+      animationName: "sd-fadeIn",
+      playState: "running",
+      effect: { getComputedTiming: () => ({ endTime: 500 }) },
+      finished,
+    },
+    finish,
+  };
+}
+
+const mockAnimations = (
+  container: HTMLElement,
+  ...animations: MockAnimation[]
+): void => {
+  Object.defineProperty(
+    container.firstElementChild as HTMLElement,
+    "getAnimations",
+    {
+      value: () => animations,
+    }
+  );
+};
+
+const delayOf = (element: HTMLElement | null): number =>
+  Number.parseFloat(element?.style.getPropertyValue("--sd-delay") || "0");
+
+interface NestedFenceCase {
+  markdown: string;
+  name: string;
+}
+
+const nestedFences: NestedFenceCase[] = [
+  { name: "blockquote", markdown: "> ```js\n> const x = 1\n> ```\n" },
+  { name: "list item", markdown: "- ```js\n  const x = 1\n  ```\n" },
+];
+
 it("keeps the animated code wrapper when a streamed fence grows", async () => {
   const prefix = "### Code example\n\n```js\nconst x = 1";
   const { container, rerender } = await renderAnimated(prefix);
@@ -86,4 +142,90 @@ it("keeps the animated code wrapper when a streamed fence grows", async () => {
   expect(code?.closest("[data-sd-animate]")).toBe(wrapper);
   expect(wrapper?.getAttribute("style")).toBe(style);
   expect(code?.textContent).toContain("const y = 2");
+});
+
+describe("code block drain", () => {
+  const markdown = "### Code example\n\n```js\nconst x = 1\n```\n";
+
+  it("keeps the wrapper animated until the fade finishes, then settles without a remount", async () => {
+    const pending = pendingAnimation();
+    const message = (streaming: boolean) => (
+      <StrictMode>
+        <Streamdown animated={{ duration: 250 }} isAnimating={streaming}>
+          {markdown}
+        </Streamdown>
+      </StrictMode>
+    );
+    const { container, rerender } = render(message(true));
+    await act(() => Promise.resolve());
+
+    const code = container.querySelector('[data-streamdown="code-block"]');
+    const wrapper = code?.parentElement ?? null;
+    expect(wrapper?.getAttribute("data-sd-animate")).not.toBeNull();
+    expect(wrapper?.getAttribute("style")).toContain("--sd-duration: 250ms");
+    mockAnimations(container, pending.animation);
+
+    await act(() => rerender(message(false)));
+    // Draining: the final frame keeps fading, and nothing is swapped out.
+    expect(container.querySelector('[data-streamdown="code-block"]')).toBe(
+      code
+    );
+    expect(code?.parentElement).toBe(wrapper);
+    expect(wrapper?.getAttribute("data-sd-animate")).not.toBeNull();
+    expect(wrapper?.getAttribute("style")).toContain("--sd-duration: 250ms");
+
+    await act(async () => pending.finish());
+    expect(container.querySelectorAll("[data-sd-animate]")).toHaveLength(0);
+    expect(wrapper?.getAttribute("data-sd-animate")).toBeNull();
+    expect(container.querySelector('[data-streamdown="code-block"]')).toBe(
+      code
+    );
+    expect(code?.parentElement).toBe(wrapper);
+  });
+
+  it.each(
+    nestedFences
+  )("animates a fence in a $name on the shared timeline and drains it cleanly", async ({
+    markdown,
+  }) => {
+    vi.spyOn(performance, "now").mockReturnValue(1000);
+    const pending = pendingAnimation();
+    const message = (text: string, streaming: boolean) => (
+      <Streamdown animated={{ duration: 250 }} isAnimating={streaming}>
+        {text}
+      </Streamdown>
+    );
+    const content = `${markdown}\nAfter words`;
+    const { container, rerender } = render(message(content, true));
+    await act(() => Promise.resolve());
+
+    const code = container.querySelector('[data-streamdown="code-block"]');
+    const wrapper = code?.parentElement ?? null;
+    const style = wrapper?.getAttribute("style");
+    expect(style).toContain("--sd-duration: 250ms");
+    // The whole fence is a single timeline slot, so it starts the pass and
+    // the siblings that follow cascade after it.
+    expect(style).toContain("--sd-delay: 0ms");
+    expect(code?.querySelector("[data-sd-animate]")).toBeNull();
+    const arrived = [
+      ...container.querySelectorAll<HTMLElement>("p [data-sd-animate]"),
+    ];
+    expect(arrived.map((word) => word.textContent).join("")).toBe(
+      "After words"
+    );
+    expect(arrived.map(delayOf)).toEqual([40, 80]);
+
+    mockAnimations(container, pending.animation);
+    await act(() => rerender(message(content, false)));
+    expect(wrapper?.getAttribute("data-sd-animate")).not.toBeNull();
+    expect(wrapper?.getAttribute("style")).toBe(style);
+    expect(code?.parentElement).toBe(wrapper);
+
+    await act(async () => pending.finish());
+    expect(container.querySelectorAll("[data-sd-animate]")).toHaveLength(0);
+    expect(container.querySelector('[data-streamdown="code-block"]')).toBe(
+      code
+    );
+    expect(code?.parentElement).toBe(wrapper);
+  });
 });
