@@ -17,6 +17,7 @@ import {
 import { clearScanCache, getScan, inMathAt, isEscaped, REGION } from "./scan";
 import { handleIncompleteSetextHeading } from "./setext-heading-handler";
 import { handleSingleTildeEscape } from "./single-tilde-handler";
+import { findMatchingOpeningBracket } from "./utils";
 
 // biome-ignore lint/performance/noBarrelFile: "Re-exports utility functions for public API convenience"
 export {
@@ -190,12 +191,41 @@ const builtInHandlers: Array<{
   },
 ];
 
+// Emphasis opened before an incomplete link wraps the link, so it still needs
+// closers after the placeholder. Delimiters inside the link text can't pair
+// with ones outside it, so the emphasis handler sees the link with its text
+// replaced by "x".
+const closeEmphasisAroundTrailingLink = (
+  output: string,
+  emphasisFlags: EmphasisFlags
+): string => {
+  // A code span left open in the link text would swallow the closers and
+  // the placeholder on the next heal
+  if (getScan(output).openSpan) {
+    return output;
+  }
+  const placeholder = output.endsWith(`](${INCOMPLETE_IMAGE_PLACEHOLDER})`)
+    ? INCOMPLETE_IMAGE_PLACEHOLDER
+    : "streamdown:incomplete-link";
+  const closeIndex = output.length - placeholder.length - 3;
+  const openIndex = findMatchingOpeningBracket(output, closeIndex);
+  if (openIndex === -1) {
+    return output;
+  }
+  const masked = `${output.slice(0, openIndex + 1)}x${output.slice(closeIndex)}`;
+  const closed = handleIncompleteEmphasis(masked, emphasisFlags);
+  return closed.startsWith(masked)
+    ? output + closed.slice(masked.length)
+    : output;
+};
+
 // Also enable links handler when images option is enabled
 const getEnabledBuiltInHandlers = (
   options?: RemendOptions
 ): Array<{
   handler: RemendHandler;
   earlyReturn?: (result: string) => boolean;
+  finish?: (result: string) => string;
 }> => {
   const linkMode: LinkMode = options?.linkMode ?? "protocol";
   const emphasisFlags: EmphasisFlags = {
@@ -207,6 +237,12 @@ const getEnabledBuiltInHandlers = (
     strikethrough: isEnabled(options?.strikethrough),
   };
 
+  const hasEmphasis =
+    emphasisFlags.bold ||
+    emphasisFlags.boldItalic ||
+    emphasisFlags.italic ||
+    emphasisFlags.strikethrough;
+
   return builtInHandlers
     .filter(({ handler, optionKey }) => {
       // Special case: links handler is enabled by either links or images option
@@ -215,12 +251,7 @@ const getEnabledBuiltInHandlers = (
       }
       // Special case: emphasis is enabled by any of its options
       if (handler.name === "emphasis") {
-        return (
-          emphasisFlags.bold ||
-          emphasisFlags.boldItalic ||
-          emphasisFlags.italic ||
-          emphasisFlags.strikethrough
-        );
+        return hasEmphasis;
       }
       // Special case: inlineKatex is opt-in (defaults to false, unlike other options)
       if (handler.name === "inlineKatex") {
@@ -243,6 +274,10 @@ const getEnabledBuiltInHandlers = (
           },
           // Only use early return for protocol mode (text-only won't end with the marker)
           earlyReturn: linkMode === "protocol" ? earlyReturn : undefined,
+          finish: hasEmphasis
+            ? (result: string) =>
+                closeEmphasisAroundTrailingLink(result, emphasisFlags)
+            : undefined,
         };
       }
       // Special case: wrap emphasis handler to pass its options
@@ -287,6 +322,7 @@ const remend = (text: string, options?: RemendOptions): string => {
   const customHandlers = (options?.handlers ?? []).map((h) => ({
     handler: { ...h, priority: h.priority ?? PRIORITY.DEFAULT },
     earlyReturn: undefined,
+    finish: undefined,
   }));
 
   // Merge and sort by priority
@@ -298,12 +334,12 @@ const remend = (text: string, options?: RemendOptions): string => {
   const runHandlers = (input: string): string => {
     let output = input;
     // Execute handlers in priority order
-    for (const { handler, earlyReturn } of allHandlers) {
+    for (const { handler, earlyReturn, finish } of allHandlers) {
       output = handler.handle(output);
 
       // Check for early return condition (e.g., incomplete link marker)
       if (earlyReturn?.(output)) {
-        return output;
+        return finish ? finish(output) : output;
       }
     }
 
