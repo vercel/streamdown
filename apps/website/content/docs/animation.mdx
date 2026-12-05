@@ -145,6 +145,22 @@ Define your own `@keyframes` and reference them by name:
 
 The animation name is automatically prefixed with `sd-`, so define your keyframes as `sd-yourName`.
 
+## Animating on mount
+
+By default, text that is already present when Streamdown mounts with `isAnimating` animates in like newly streamed text. When a component can mount again over text it has already shown, such as a virtualized message list that re-creates a streaming reply's row as it scrolls back into view, set `animateOnMount={false}`. The text present on mount is then shown as is, and only text that arrives afterwards animates:
+
+```tsx title="app/page.tsx"
+<Streamdown
+  animated
+  animateOnMount={false}
+  isAnimating={status === "streaming"}
+>
+  {markdown}
+</Streamdown>
+```
+
+A message that mounts before its first words arrive still animates them.
+
 ## Callbacks
 
 Use `onAnimationStart` and `onAnimationEnd` to react to animation state changes. These fire when `isAnimating` transitions from `false` to `true` and vice versa. Both callbacks are suppressed in `mode="static"`.

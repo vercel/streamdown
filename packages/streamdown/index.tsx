@@ -306,6 +306,13 @@ export type StreamdownProps = Options & {
    */
   tableMaxHeight?: number | string | undefined;
   animated?: boolean | AnimateOptions | undefined;
+  /**
+   * Whether text already present when the component mounts animates in.
+   * `false` shows it as is and animates only text that arrives afterwards,
+   * e.g. when a virtualized list mounts a streaming message's row again.
+   * @default true
+   */
+  animateOnMount?: boolean | undefined;
   caret?: keyof typeof carets | undefined;
   plugins?: PluginConfig | undefined;
   remend?: RemendOptions | undefined;
@@ -805,6 +812,7 @@ export const Streamdown = memo(
     isAnimating = false,
     tableMaxHeight = 300,
     animated,
+    animateOnMount = true,
     BlockComponent = Block,
     parseMarkdownIntoBlocksFn = parseMarkdownIntoBlocks,
     caret,
@@ -984,6 +992,11 @@ export const Streamdown = memo(
     const blockRehypePluginsRef = useRef<Pluggable[][]>([]);
     const prevMergedRehypePluginsRef = useRef<Pluggable[] | null>(null);
     const prevAnimatedKeyRef = useRef<string>("");
+    // False until the first commit (see shownOnMount).
+    const mountedRef = useRef(false);
+    useEffect(() => {
+      mountedRef.current = true;
+    }, []);
 
     if (animatedKey) {
       if (prevAnimatedKeyRef.current !== animatedKey) {
@@ -1293,6 +1306,12 @@ export const Streamdown = memo(
 
     const { containerRef, showCaret } = useCaretHost(shouldHideCaret);
 
+    // With animateOnMount={false}, a block created before the first commit
+    // counts all of its text as already shown. Its first commit replaces this
+    // with the real length, so only text arriving afterwards animates.
+    const shownOnMount =
+      animateOnMount || mountedRef.current ? 0 : Number.POSITIVE_INFINITY;
+
     const rootRef = useCallback(
       (node: HTMLDivElement | null) => {
         animationContainerRef.current = node;
@@ -1316,10 +1335,12 @@ export const Streamdown = memo(
               ? (animated as AnimateOptions)
               : ({} as AnimateOptions);
           const { maxBacklogMs: _, ...pluginOpts } = rawOpts;
-          blockAnimatePluginsRef.current[index] = createRenderAnimatePlugin({
+          const plugin = createRenderAnimatePlugin({
             ...pluginOpts,
             timeline: animateTimelineRef.current,
           });
+          plugin.setPrevContentLength(shownOnMount);
+          blockAnimatePluginsRef.current[index] = plugin;
         }
         blockAnimatePlugin = blockAnimatePluginsRef.current[index];
       }
