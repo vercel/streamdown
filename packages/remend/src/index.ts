@@ -197,11 +197,27 @@ const builtInHandlers: Array<{
 // replaced by "x".
 const closeEmphasisAroundTrailingLink = (
   output: string,
-  emphasisFlags: EmphasisFlags
+  emphasisFlags: EmphasisFlags,
+  options?: RemendOptions
 ): string => {
-  // A code span left open in the link text would swallow the closers and
-  // the placeholder on the next heal
-  if (getScan(output).openSpan) {
+  // A code span or math left open in the link text would swallow the closers
+  // and the placeholder on the next heal
+  const scan = getScan(output);
+  if (
+    scan.openSpan ||
+    inMathAt(scan, output.length - 1, emphasisFlags.inlineMath)
+  ) {
+    return output;
+  }
+  // The katex handlers run after the emphasis one and append their closers at
+  // the end of the text. These closers would then come before them, and every
+  // heal after that would add another set, so leave the math to them.
+  if (
+    (isEnabled(options?.katex) &&
+      handleIncompleteBlockKatex(output) !== output) ||
+    (isOptedIn(options?.inlineKatex) &&
+      handleIncompleteInlineKatex(output) !== output)
+  ) {
     return output;
   }
   const placeholder = output.endsWith(`](${INCOMPLETE_IMAGE_PLACEHOLDER})`)
@@ -214,8 +230,16 @@ const closeEmphasisAroundTrailingLink = (
   }
   const masked = `${output.slice(0, openIndex + 1)}x${output.slice(closeIndex)}`;
   const closed = handleIncompleteEmphasis(masked, emphasisFlags);
-  return closed.startsWith(masked)
-    ? output + closed.slice(masked.length)
+  const closers = closed.startsWith(masked) ? closed.slice(masked.length) : "";
+  if (closers === "") {
+    return output;
+  }
+  // An escaped or nested bracket in the link text makes the emphasis handler
+  // read it differently than the mask does, so keep the closers only when it
+  // agrees that nothing else in there is still open
+  const healed = output + closers;
+  return handleIncompleteEmphasis(healed, emphasisFlags) === healed
+    ? healed
     : output;
 };
 
@@ -276,7 +300,7 @@ const getEnabledBuiltInHandlers = (
           earlyReturn: linkMode === "protocol" ? earlyReturn : undefined,
           finish: hasEmphasis
             ? (result: string) =>
-                closeEmphasisAroundTrailingLink(result, emphasisFlags)
+                closeEmphasisAroundTrailingLink(result, emphasisFlags, options)
             : undefined,
         };
       }
