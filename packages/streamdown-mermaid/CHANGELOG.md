@@ -1,5 +1,11 @@
 # @streamdown/mermaid
 
+## 1.0.5
+
+### Patch Changes
+
+- 825735d: Raise minimum versions of runtime dependencies (`marked`, `tailwind-merge`, `decode-named-character-reference`, `mdast-util-gfm-autolink-literal`, `katex`, `mermaid`).
+
 ## 1.0.4
 
 ### Patch Changes
