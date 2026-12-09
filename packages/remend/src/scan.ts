@@ -772,11 +772,15 @@ export const inHtmlTagAt = (scan: TextScan, position: number): boolean => {
 //
 // Like micromark, characters are tested as UTF-16 code units, so an emoji
 // counts as neither whitespace nor punctuation.
+//
+// One addition: the URL also ends at the CJK punctuation @streamdown/cjk
+// splits links at, so the ** in **https://example.com/**、 closes there too.
 const AUTOLINK_START_PATTERN = /https?:\/\/|www\./gi;
 const AUTOLINK_HINT_PATTERN = /:\/\/|www\./i;
 // The first character that ends a URL: none of these are surrogates, so a
 // search over the whole text agrees with a test per code unit
-const AUTOLINK_END_PATTERN = /[\s<]|\][([]/g;
+const AUTOLINK_END_PATTERN =
+  /[\s<。．，、？！：；（）【】「」『』〈〉《》]|\][([]/g;
 const AUTOLINK_TRAIL = "!\"')*,.:;?_~]";
 const WWW_PREVIOUS = " \t\n\r(*_[]~";
 const whitespaceOrPunctuationPattern = /[\s\p{P}\p{S}]/u;
