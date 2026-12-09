@@ -1,5 +1,12 @@
 # remend
 
+## 1.5.2
+
+### Patch Changes
+
+- 9819146: Close bold, italic and strikethrough that open before a streaming link or image. `**see [docs](https://exa` now heals to `**see [docs](streamdown:incomplete-link)**`, so the asterisks no longer show as text until the URL finishes.
+- 652b321: Keep a streaming link open until its real closing `)`. Destinations with balanced parentheses (like Wikipedia's `Pi_(constant)`), backslash-escaped parentheses, `<...>` destinations and titles no longer show raw link syntax mid-stream.
+
 ## 1.5.1
 
 ### Patch Changes
