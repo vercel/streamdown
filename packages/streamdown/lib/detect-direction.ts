@@ -20,7 +20,7 @@ const LETTER_PATTERN = /\p{L}/u;
  *
  * @returns "rtl" if RTL strong characters are the majority, "ltr" otherwise
  */
-export function detectTextDirection(text: string): "ltr" | "rtl" {
+const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
   const stripped = text
     .replace(/(```|~~~)[\s\S]*?\1/g, "") // fenced code
     .replace(/^#{1,6}\s+/gm, "") // headings
@@ -47,13 +47,26 @@ export function detectTextDirection(text: string): "ltr" | "rtl" {
     ltrCount += 1;
   }
 
-  if (rtlCount > ltrCount) {
+  if (byMajority && rtlCount > ltrCount) {
     return "rtl";
   }
-  if (ltrCount > rtlCount) {
+  if (byMajority && ltrCount > rtlCount) {
     return "ltr";
   }
   // Text with no letters stays RTL if it has anything from the RTL ranges, so
   // a table cell holding only Arabic digits lines up with the RTL text around it.
   return firstStrong ?? (RTL_PATTERN.test(stripped) ? "rtl" : "ltr");
+};
+
+/** Detect text direction from the majority of strong characters, as above. */
+export function detectTextDirection(text: string): "ltr" | "rtl" {
+  return detectDirection(text, true);
 }
+
+/**
+ * Detect the direction of a block that is still streaming from its first
+ * strong character. The majority in a partial sentence can change with every
+ * token, which would flip the text already on screen from side to side.
+ */
+export const detectStreamingTextDirection = (text: string): "ltr" | "rtl" =>
+  detectDirection(text, false);

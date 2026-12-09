@@ -78,7 +78,7 @@ Use `dir` when rendering RTL languages (Persian, Arabic, Hebrew, etc.) or mixed-
 
 With `dir="auto"`:
 
-- **Streaming mode** — direction is resolved once per parsed markdown block (same unit used for memoized streaming updates).
+- **Streaming mode** — direction is resolved once per parsed markdown block (same unit used for memoized streaming updates). While `isAnimating` is true, the last block uses its first strong character until it finishes, so text already on screen doesn't switch sides as tokens arrive.
 - **Static mode** — a rehype pass assigns `dir` on each semantic block (headings, paragraphs, list items, blockquotes, definition terms/descriptions, captions, and table cells) so mixed Persian/Hebrew/Arabic/English documents keep the correct base direction without splitting the document (footnotes and cross-block references still resolve).
 - **Detection** — counts Unicode strong letters after stripping common markdown syntax. The majority wins; equal counts fall back to the first strong character. Fenced and inline code are excluded from the count so LTR identifiers do not skew surrounding RTL prose.
 - **Code** — fenced code blocks and code-related elements are always LTR so line numbers and syntax highlighting stay correct inside RTL documents.

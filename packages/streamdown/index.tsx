@@ -32,7 +32,10 @@ import {
 } from "./lib/animate";
 import { BlockIncompleteContext } from "./lib/block-incomplete-context";
 import { components as builtinComponents } from "./lib/components";
-import { detectTextDirection } from "./lib/detect-direction";
+import {
+  detectStreamingTextDirection,
+  detectTextDirection,
+} from "./lib/detect-direction";
 import { type IconMap, IconProvider } from "./lib/icon-context";
 import { hasIncompleteCodeFence, hasTable } from "./lib/incomplete-code-utils";
 import {
@@ -989,11 +992,18 @@ export const Streamdown = memo(
     const blocksToRender = blocks;
 
     // Pre-compute per-block text directions when dir="auto" so detection
-    // runs once per block change rather than on every render pass.
+    // runs once per block change rather than on every render pass. The last
+    // block keeps its first strong character's direction until it finishes.
     const blockDirections = useMemo(
       () =>
-        dir === "auto" ? blocksToRender.map(detectTextDirection) : undefined,
-      [blocksToRender, dir]
+        dir === "auto"
+          ? blocksToRender.map((block, index) =>
+              isAnimating && index === blocksToRender.length - 1
+                ? detectStreamingTextDirection(block)
+                : detectTextDirection(block)
+            )
+          : undefined,
+      [blocksToRender, dir, isAnimating]
     );
 
     // Generate stable keys based on index only

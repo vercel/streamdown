@@ -401,6 +401,54 @@ Mixed paragraph: Hello مرحبا World عالم.
       ]);
     });
 
+    it('keeps one direction while a mixed sentence streams with dir="auto"', () => {
+      const tokens = [
+        "ما",
+        " از",
+        " React",
+        " و",
+        " Type",
+        "Script",
+        " استفاده",
+        " می‌کنیم",
+      ];
+      const view = (text: string) => (
+        <Streamdown dir="auto" isAnimating>
+          {text}
+        </Streamdown>
+      );
+      const { container, rerender } = render(view(""));
+      let text = "";
+
+      const directions = tokens.map((token) => {
+        text += token;
+        rerender(view(text));
+        return container.querySelector("[dir]")?.getAttribute("dir");
+      });
+
+      expect(directions).toEqual(tokens.map(() => "rtl"));
+    });
+
+    it('counts letters once a block is finished with dir="auto"', () => {
+      const sentence = "React و Vue دو کتابخانه‌ی محبوب هستند";
+      const view = (isAnimating: boolean) => (
+        <Streamdown dir="auto" isAnimating={isAnimating}>
+          {`${sentence}\n\n${sentence}`}
+        </Streamdown>
+      );
+      const { container, rerender } = render(view(true));
+      const directions = () =>
+        Array.from(container.querySelectorAll("p")).map((p) =>
+          p.getAttribute("dir")
+        );
+
+      expect(directions()).toEqual(["rtl", "ltr"]);
+
+      rerender(view(false));
+
+      expect(directions()).toEqual(["rtl", "rtl"]);
+    });
+
     it("does not add dir wrapper when dir is undefined", () => {
       const { container } = render(<Streamdown>Hello world</Streamdown>);
       const dirElements = container.querySelectorAll("[dir]");
