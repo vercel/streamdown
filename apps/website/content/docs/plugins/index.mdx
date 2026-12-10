@@ -61,6 +61,8 @@ This is **Markdown** with <span style="color: red">raw HTML</span>.
 </details>
 ```
 
+`rehype-raw` is included by the `streamdown` entry only. If you don't need raw HTML, import from `streamdown/core` to keep `rehype-raw` and `parse5` out of your bundle. See [Removing rehype-raw from your bundle](/docs/security#removing-rehype-raw-from-your-bundle).
+
 ### rehype-sanitize
 
 Sanitizes HTML to prevent XSS attacks and ensure safe rendering of user-generated content.

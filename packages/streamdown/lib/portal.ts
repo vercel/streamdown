@@ -1,4 +1,4 @@
-import type { PortalTarget } from "../index";
+import type { PortalTarget } from "./streamdown-context";
 
 export const resolvePortalTarget = (
   portal: PortalTarget | undefined

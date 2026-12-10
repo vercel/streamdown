@@ -293,6 +293,41 @@ Without `rehype-raw`, HTML tags will be escaped and displayed as text.
 
 Omitting `rehype-raw` does not restrict Markdown images (`![](...)`). To control where images can load from, configure `allowedImagePrefixes` on `rehype-harden` as described in [Restricting Images](#restricting-images).
 
+### Removing `rehype-raw` from your bundle
+
+Leaving `defaultRehypePlugins.raw` out of `rehypePlugins` turns HTML off, but the `streamdown` entry still imports `rehype-raw` and its dependencies (`hast-util-raw`, `parse5`), so they stay in your bundle. If you never render raw HTML, import from `streamdown/core` instead:
+
+```tsx
+import { Streamdown } from 'streamdown/core';
+
+export default function Page() {
+  return <Streamdown>{markdown}</Streamdown>;
+}
+```
+
+`streamdown/core` has the same API as `streamdown`. The only difference is that `rehype-raw` is not in its `defaultRehypePlugins`, so HTML tags are escaped and displayed as text.
+
+To render HTML with `streamdown/core` by adding `rehype-raw` yourself, register it with `registerRawHtmlPlugin`. Streamdown escapes HTML unless a registered raw HTML plugin is in `rehypePlugins`. Without the call, HTML stays escaped even though `rehype-raw` is in the list. The `streamdown` entry registers `rehype-raw` for you.
+
+```tsx
+import rehypeRaw from 'rehype-raw';
+import {
+  Streamdown,
+  defaultRehypePlugins,
+  registerRawHtmlPlugin,
+} from 'streamdown/core';
+
+registerRawHtmlPlugin(rehypeRaw);
+
+const rehypePlugins = [rehypeRaw, ...Object.values(defaultRehypePlugins)];
+
+export default function Page() {
+  return <Streamdown rehypePlugins={rehypePlugins}>{markdown}</Streamdown>;
+}
+```
+
+In most cases it is simpler to import from `streamdown` when you need HTML.
+
 ## Relative URLs
 
 Control how relative URLs are handled:
