@@ -563,6 +563,34 @@ export const defaultRemarkPlugins: Record<string, Pluggable> = {
 const defaultRehypePluginsArray = Object.values(defaultRehypePlugins);
 const defaultRemarkPluginsArray = Object.values(defaultRemarkPlugins);
 
+const withGfmSingleTilde = (
+  plugin: Pluggable,
+  singleTilde: boolean
+): Pluggable => {
+  if (plugin === remarkGfm) {
+    return [remarkGfm, { singleTilde }];
+  }
+  if (!Array.isArray(plugin)) {
+    return plugin;
+  }
+
+  const [attacher, options, ...rest] = plugin;
+  if (attacher !== remarkGfm || options === false) {
+    return plugin;
+  }
+
+  return [
+    attacher,
+    {
+      ...(options !== null && typeof options === "object"
+        ? options
+        : undefined),
+      singleTilde,
+    },
+    ...rest,
+  ];
+};
+
 const carets = {
   block: " ▋",
   circle: " ●",
@@ -1216,7 +1244,15 @@ export const Streamdown = memo(
         result = [...result, ...plugins.cjk.remarkPluginsBefore];
       }
       // Default plugins (includes remarkGfm)
-      result = [...result, ...remarkPlugins];
+      const singleTilde = plugins?.cjk?.singleTilde;
+      if (singleTilde === undefined) {
+        result = [...result, ...remarkPlugins];
+      } else {
+        // GFM can parse a single tilde even if the CJK extension rejects it.
+        for (const plugin of remarkPlugins) {
+          result.push(withGfmSingleTilde(plugin, singleTilde));
+        }
+      }
       // Optionally strip GFM autolink-literal links for disabled protocols
       // (e.g. mailto). Runs right after remarkGfm since it inspects the
       // link nodes remarkGfm's autolink-literal extension creates. Skipped
