@@ -2,11 +2,11 @@
 
 import rehypeRaw from "rehype-raw";
 import type { Pluggable } from "unified";
+import { registerRawHtmlPlugin } from "./lib/raw-html-plugins";
 import {
   defaultRehypePlugins as coreDefaultRehypePlugins,
   createStreamdown,
-  registerRawHtmlPlugin,
-} from "./core";
+} from "./lib/streamdown";
 
 // biome-ignore lint/performance/noBarrelFile: "required"
 export * from "./core";

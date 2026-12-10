@@ -1,4 +1,4 @@
-import type { ControlsConfig } from "../core";
+import type { ControlsConfig } from "./streamdown-context";
 
 export const getDownloadFilename = (
   config: ControlsConfig,

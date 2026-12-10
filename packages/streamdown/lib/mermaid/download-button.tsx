@@ -1,10 +1,10 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { StreamdownContext } from "../../core";
 import { getDownloadFilename } from "../controls";
 import { useIcons } from "../icon-context";
 import { useMermaidPlugin } from "../plugin-context";
 import type { MermaidConfig } from "../plugin-types";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
 import { save } from "../utils";
 import { serializeSvgForDownload, svgToPngBlob } from "./utils";

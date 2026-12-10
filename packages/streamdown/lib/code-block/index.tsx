@@ -5,9 +5,9 @@ import {
   useContext,
   useMemo,
 } from "react";
-import { StreamdownContext } from "../../core";
 import type { HighlightResult } from "../plugin-types";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { CodeBlockBody } from "./body";
 import { CodeBlockContainer } from "./container";
 import { CodeBlockContext } from "./context";

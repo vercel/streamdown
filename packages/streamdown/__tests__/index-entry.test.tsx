@@ -5,11 +5,18 @@ import {
   Streamdown as CoreStreamdown,
   defaultRehypePlugins as coreDefaultRehypePlugins,
 } from "../core";
+// biome-ignore lint/performance/noNamespaceImport: asserting on the module surface
+import * as indexModule from "../index";
 import { defaultRehypePlugins, Streamdown } from "../index";
 
 const html = "Hello <kbd>Ctrl</kbd> world";
 
 describe("streamdown entry", () => {
+  it("does not expose the internal component factory", () => {
+    expect("createStreamdown" in indexModule).toBe(false);
+    expect("StreamdownDefaults" in indexModule).toBe(false);
+  });
+
   it("prepends rehype-raw to the core defaults", () => {
     expect(Object.keys(defaultRehypePlugins)).toEqual([
       "raw",

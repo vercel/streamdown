@@ -1,6 +1,6 @@
 import { type ComponentProps, useContext } from "react";
-import { StreamdownContext } from "../../core";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { resolveMaxHeight, usePinnedScroll } from "../use-pinned-scroll";
 import { TableCopyDropdown } from "./copy-dropdown";
 import { TableDownloadDropdown } from "./download-dropdown";
