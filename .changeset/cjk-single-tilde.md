@@ -1,5 +1,5 @@
 ---
-"@streamdown/cjk": minor
+"@streamdown/cjk": patch
 "streamdown": patch
 ---
 
