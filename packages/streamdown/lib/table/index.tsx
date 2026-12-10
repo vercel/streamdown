@@ -1,5 +1,5 @@
 import { type ComponentProps, useContext } from "react";
-import { StreamdownContext } from "../../index";
+import { StreamdownContext } from "../../core";
 import { useCn } from "../prefix-context";
 import { resolveMaxHeight, usePinnedScroll } from "../use-pinned-scroll";
 import { TableCopyDropdown } from "./copy-dropdown";

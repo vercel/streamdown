@@ -1,4 +1,4 @@
-import type { ControlsConfig } from "../index";
+import type { ControlsConfig } from "../core";
 
 export const getDownloadFilename = (
   config: ControlsConfig,

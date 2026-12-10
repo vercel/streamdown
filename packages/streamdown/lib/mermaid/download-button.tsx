@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { StreamdownContext } from "../../index";
+import { StreamdownContext } from "../../core";
 import { getDownloadFilename } from "../controls";
 import { useIcons } from "../icon-context";
 import { useMermaidPlugin } from "../plugin-context";

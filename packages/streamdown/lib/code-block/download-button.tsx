@@ -1,5 +1,5 @@
 import { type ComponentProps, useContext } from "react";
-import { StreamdownContext } from "../../index";
+import { StreamdownContext } from "../../core";
 import { getDownloadFilename } from "../controls";
 import { useIcons } from "../icon-context";
 import { useCn } from "../prefix-context";

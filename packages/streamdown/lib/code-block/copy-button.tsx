@@ -5,7 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { StreamdownContext } from "../../index";
+import { StreamdownContext } from "../../core";
 import { useIcons } from "../icon-context";
 import { useCn } from "../prefix-context";
 import { useTranslations } from "../translations-context";

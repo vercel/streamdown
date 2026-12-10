@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { StreamdownContext } from "../index";
+import { StreamdownContext } from "../core";
 import { useIcons } from "./icon-context";
 import { resolvePortalTarget } from "./portal";
 import { useCn } from "./prefix-context";

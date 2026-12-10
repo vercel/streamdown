@@ -6,7 +6,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { StreamdownContext } from "../../index";
+import { StreamdownContext } from "../../core";
 import { CodeBlockCopyButton } from "../code-block/copy-button";
 import { getCopyCallbacks } from "../controls";
 import { useIcons } from "../icon-context";

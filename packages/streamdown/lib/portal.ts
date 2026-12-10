@@ -1,4 +1,4 @@
-import type { PortalTarget } from "../index";
+import type { PortalTarget } from "../core";
 
 export const resolvePortalTarget = (
   portal: PortalTarget | undefined
