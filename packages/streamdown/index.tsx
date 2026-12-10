@@ -563,34 +563,6 @@ export const defaultRemarkPlugins: Record<string, Pluggable> = {
 const defaultRehypePluginsArray = Object.values(defaultRehypePlugins);
 const defaultRemarkPluginsArray = Object.values(defaultRemarkPlugins);
 
-const withGfmSingleTilde = (
-  plugin: Pluggable,
-  singleTilde: boolean
-): Pluggable => {
-  if (plugin === remarkGfm) {
-    return [remarkGfm, { singleTilde }];
-  }
-  if (!Array.isArray(plugin)) {
-    return plugin;
-  }
-
-  const [attacher, options, ...rest] = plugin;
-  if (attacher !== remarkGfm || options === false) {
-    return plugin;
-  }
-
-  return [
-    attacher,
-    {
-      ...(options !== null && typeof options === "object"
-        ? options
-        : undefined),
-      singleTilde,
-    },
-    ...rest,
-  ];
-};
-
 const carets = {
   block: " ▋",
   circle: " ●",
@@ -1235,44 +1207,49 @@ export const Streamdown = memo(
       return merged as Components;
     }, [components, fallbackComponent, allowedTags]);
 
-    // Merge plugin remark plugins (math, cjk)
-    // Order: CJK before -> default (remarkGfm) -> CJK after -> math
+    const cjk = plugins?.cjk;
+    const math = plugins?.math;
     const mergedRemarkPlugins = useMemo(() => {
-      let result: Pluggable[] = [];
-      // CJK plugins that must run BEFORE remarkGfm (e.g., remark-cjk-friendly)
-      if (plugins?.cjk) {
-        result = [...result, ...plugins.cjk.remarkPluginsBefore];
-      }
-      // Default plugins (includes remarkGfm)
-      const singleTilde = plugins?.cjk?.singleTilde;
+      const result = cjk ? cjk.remarkPluginsBefore.slice() : [];
+      const singleTilde = cjk?.singleTilde;
       if (singleTilde === undefined) {
-        result = [...result, ...remarkPlugins];
+        result.push(...remarkPlugins);
       } else {
         // GFM can parse a single tilde even if the CJK extension rejects it.
+        const withGfmSingleTilde = (plugin: Pluggable): Pluggable => {
+          if (plugin === remarkGfm) {
+            return [remarkGfm, { singleTilde }];
+          }
+          if (!Array.isArray(plugin)) {
+            return plugin;
+          }
+          const [attacher, options, ...rest] = plugin;
+          if (attacher !== remarkGfm || options === false) {
+            return plugin;
+          }
+          const existingOptions =
+            options !== null && typeof options === "object"
+              ? options
+              : undefined;
+          return [attacher, { ...existingOptions, singleTilde }, ...rest];
+        };
         for (const plugin of remarkPlugins) {
-          result.push(withGfmSingleTilde(plugin, singleTilde));
+          result.push(withGfmSingleTilde(plugin));
         }
       }
-      // Optionally strip GFM autolink-literal links for disabled protocols
-      // (e.g. mailto). Runs right after remarkGfm since it inspects the
-      // link nodes remarkGfm's autolink-literal extension creates. Skipped
-      // entirely when unset so default behavior/pipeline is unchanged.
+
+      // Strip disabled protocols after GFM creates links, before CJK splits them.
       if (disableAutolinkProtocols && disableAutolinkProtocols.length > 0) {
-        result = [
-          ...result,
-          [remarkDisableAutolinkProtocols, disableAutolinkProtocols],
-        ];
+        result.push([remarkDisableAutolinkProtocols, disableAutolinkProtocols]);
       }
-      // CJK plugins that must run AFTER remarkGfm (e.g., autolink boundary)
-      if (plugins?.cjk) {
-        result = [...result, ...plugins.cjk.remarkPluginsAfter];
+      if (cjk) {
+        result.push(...cjk.remarkPluginsAfter);
       }
-      // Math plugins
-      if (plugins?.math) {
-        result = [...result, plugins.math.remarkPlugin];
+      if (math) {
+        result.push(math.remarkPlugin);
       }
       return result;
-    }, [remarkPlugins, plugins?.math, plugins?.cjk, disableAutolinkProtocols]);
+    }, [remarkPlugins, cjk, math, disableAutolinkProtocols]);
 
     // Raw HTML ids are clobbered per block; share them document-wide so links
     // in one streaming block still reach targets declared in another.
