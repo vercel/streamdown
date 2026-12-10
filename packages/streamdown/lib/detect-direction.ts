@@ -14,18 +14,23 @@ const LETTER_PATTERN = /\p{L}/u;
  * short mixed labels while allowing RTL-majority prose that starts with an
  * English identifier to remain RTL.
  *
- * Markdown stripping is best-effort. Fenced and inline code are excluded
- * because code is always rendered LTR and should not influence surrounding
- * prose.
+ * Markdown and HTML stripping is best-effort. Code is excluded because it is
+ * always rendered LTR, and markup is excluded so that attribute values and tag
+ * names (e.g. `<span class="highlight">`) cannot supply Latin letters. Code is
+ * stripped first because it may contain markup verbatim, and markup is
+ * stripped before the remaining Markdown syntax so nested constructs like
+ * `> <b>مرحبا</b>` resolve to the text they wrap.
  *
  * @returns "rtl" if RTL strong characters are the majority, "ltr" otherwise
  */
 const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
   const stripped = text
     .replace(/(```|~~~)[\s\S]*?\1/g, "") // fenced code
+    .replace(/`[^`]*`/g, "") // inline code
+    .replace(/<!--[\s\S]*?-->/g, "") // HTML comments, `<!---->` placeholders
+    .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s[^<>]*)?>/g, "") // HTML / custom tags
     .replace(/^#{1,6}\s+/gm, "") // headings
     .replace(/(\*{1,3}|_{1,3})/g, "") // bold/italic
-    .replace(/`[^`]*`/g, "") // inline code
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links (keep text)
     .replace(/^[\s>*\-+\d.]+/gm, ""); // list markers, blockquotes
 
@@ -37,7 +42,13 @@ const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
     if (!LETTER_PATTERN.test(char)) {
       continue;
     }
-    if (RTL_PATTERN.test(char)) {
+    const isRtl = RTL_PATTERN.test(char);
+    // Without a majority vote only the first strong character matters, so the
+    // rest of the text never has to be scanned.
+    if (!byMajority) {
+      return isRtl ? "rtl" : "ltr";
+    }
+    if (isRtl) {
       firstStrong ??= "rtl";
       rtlCount += 1;
       continue;
@@ -47,10 +58,10 @@ const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
     ltrCount += 1;
   }
 
-  if (byMajority && rtlCount > ltrCount) {
+  if (rtlCount > ltrCount) {
     return "rtl";
   }
-  if (byMajority && ltrCount > rtlCount) {
+  if (ltrCount > rtlCount) {
     return "ltr";
   }
   // Text with no letters stays RTL if it has anything from the RTL ranges, so

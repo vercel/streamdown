@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { detectTextDirection } from "../lib/detect-direction";
+import {
+  detectStreamingTextDirection,
+  detectTextDirection,
+} from "../lib/detect-direction";
 
 describe("detectTextDirection", () => {
   it("returns ltr for English text", () => {
@@ -102,5 +105,77 @@ describe("detectTextDirection", () => {
   it("returns rtl for Arabic digits with no letters", () => {
     expect(detectTextDirection("٢٠٢٤")).toBe("rtl");
     expect(detectTextDirection("۲۵٪")).toBe("rtl");
+  });
+
+  it("ignores HTML tags and their attributes", () => {
+    expect(
+      detectTextDirection('<span class="very-long-class-name">مرحبا</span>')
+    ).toBe("rtl");
+  });
+
+  it("ignores nested HTML around Markdown syntax", () => {
+    expect(detectTextDirection('<span class="x">**مرحبا**</span>')).toBe("rtl");
+    expect(detectTextDirection("> <b>مرحبا</b>")).toBe("rtl");
+    expect(detectTextDirection("<div>\n- مرحبا\n</div>")).toBe("rtl");
+  });
+});
+
+describe("detectStreamingTextDirection", () => {
+  it("returns ltr for English text", () => {
+    expect(detectStreamingTextDirection("Hello world")).toBe("ltr");
+  });
+
+  it("returns rtl for Arabic text", () => {
+    expect(detectStreamingTextDirection("مرحبا بالعالم")).toBe("rtl");
+  });
+
+  it("uses the first strong character over the majority of the text", () => {
+    expect(
+      detectStreamingTextDirection("ما از React و TypeScript استفاده می‌کنیم")
+    ).toBe("rtl");
+    expect(
+      detectStreamingTextDirection("React و Vue دو کتابخانه محبوب هستند")
+    ).toBe("ltr");
+  });
+
+  it("skips leading markup before the first strong character", () => {
+    expect(detectStreamingTextDirection("<b>مرحبا</b>")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection('<span class="highlight">مرحبا</span>')
+    ).toBe("rtl");
+    expect(detectStreamingTextDirection("<br/>مرحبا")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection('<mention user_id="123">مرحبا</mention>')
+    ).toBe("rtl");
+  });
+
+  it("skips HTML comments and placeholders", () => {
+    expect(detectStreamingTextDirection("<!-- note -->مرحبا")).toBe("rtl");
+    expect(detectStreamingTextDirection("<!---->مرحبا")).toBe("rtl");
+  });
+
+  it("skips markup nested in Markdown syntax", () => {
+    expect(detectStreamingTextDirection("> <b>مرحبا</b>")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection('<span class="x">**مرحبا**</span>')
+    ).toBe("rtl");
+    expect(detectStreamingTextDirection("<div>\n- مرحبا\n</div>")).toBe("rtl");
+  });
+
+  it("keeps non-tag angle brackets", () => {
+    expect(detectStreamingTextDirection("a < b > c")).toBe("ltr");
+    expect(detectStreamingTextDirection("x < 5")).toBe("ltr");
+    expect(detectStreamingTextDirection("if a < b > c then مرحبا")).toBe("ltr");
+  });
+
+  it("ignores code when picking the first strong character", () => {
+    expect(detectStreamingTextDirection("`const x = 1;` مرحبا")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection("```html\n<b>hello</b>\n```\n\nمرحبا")
+    ).toBe("rtl");
+  });
+
+  it("returns ltr for empty string", () => {
+    expect(detectStreamingTextDirection("")).toBe("ltr");
   });
 });

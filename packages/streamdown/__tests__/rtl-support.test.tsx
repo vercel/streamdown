@@ -429,6 +429,35 @@ Mixed paragraph: Hello مرحبا World عالم.
       expect(directions).toEqual(tokens.map(() => "rtl"));
     });
 
+    it('keeps dir="rtl" while an RTL sentence starting with inline HTML streams', () => {
+      const tokens = [
+        "<b>",
+        "ما",
+        " از",
+        " React",
+        " استفاده",
+        " می‌کنیم",
+        "</b>",
+      ];
+      const view = (text: string) => (
+        <Streamdown dir="auto" isAnimating>
+          {text}
+        </Streamdown>
+      );
+      const { container, rerender } = render(view(""));
+      let text = "";
+
+      const directions = tokens.map((token) => {
+        text += token;
+        rerender(view(text));
+        return container.querySelector("[dir]")?.getAttribute("dir");
+      });
+
+      // The opening tag alone has no letters; once the first RTL word arrives
+      // the block locks to rtl and keeps it for the rest of the stream.
+      expect(directions.slice(1)).toEqual(tokens.slice(1).map(() => "rtl"));
+    });
+
     it('counts letters once a block is finished with dir="auto"', () => {
       const sentence = "React و Vue دو کتابخانه‌ی محبوب هستند";
       const view = (isAnimating: boolean) => (
