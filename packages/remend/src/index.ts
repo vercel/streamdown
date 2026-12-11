@@ -53,6 +53,12 @@ export interface RemendOptions {
   bold?: boolean | undefined;
   /** Complete bold-italic formatting (e.g., `***text` → `***text***`) */
   boldItalic?: boolean | undefined;
+  /**
+   * End bare URLs at CJK punctuation when matching emphasis around them
+   * (e.g., the `**` in `**https://example.com/**、` closes the bold), matching
+   * `@streamdown/cjk`. Defaults to `false` — plain GFM links past it.
+   */
+  cjkAutolinkBoundary?: boolean | undefined;
   /** Escape > as comparison operators in list items (e.g., `- > 25` → `- \> 25`) */
   comparisonOperators?: boolean | undefined;
   /** Custom handlers to extend remend */
@@ -111,7 +117,10 @@ const PRIORITY = {
 // Built-in handlers with their option keys and priorities
 const builtInHandlers: Array<{
   handler: RemendHandler;
-  optionKey: keyof Omit<RemendOptions, "handlers" | "linkMode">;
+  optionKey: keyof Omit<
+    RemendOptions,
+    "cjkAutolinkBoundary" | "handlers" | "linkMode"
+  >;
   earlyReturn?: (result: string) => boolean;
 }> = [
   {
@@ -255,6 +264,7 @@ const getEnabledBuiltInHandlers = (
   const emphasisFlags: EmphasisFlags = {
     bold: isEnabled(options?.bold),
     boldItalic: isEnabled(options?.boldItalic),
+    cjkAutolinkBoundary: isOptedIn(options?.cjkAutolinkBoundary),
     inlineCode: isEnabled(options?.inlineCode),
     inlineMath: isOptedIn(options?.inlineKatex),
     italic: isEnabled(options?.italic),
