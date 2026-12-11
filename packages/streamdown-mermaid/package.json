@@ -29,7 +29,7 @@
     "test:coverage": "vitest --coverage run"
   },
   "dependencies": {
-    "mermaid": "^11.17.2"
+    "mermaid": "^11.17.2 || ^12.0.0"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.12",
