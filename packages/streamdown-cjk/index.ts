@@ -186,20 +186,23 @@ const openingRunLength = (
 /**
  * Pair the delimiters cut off the end of the URL with an opening run right
  * before the link, following the CommonMark rules that apply when the opener
- * is followed by a URL and the closer by CJK punctuation.
+ * is followed by a URL and the closer by CJK punctuation. Strikethrough
+ * pairs equal runs of `~~`, or of `~` when `singleTilde` is on.
  */
 const wrapInDelimiters = (
   link: Link,
   marker: string,
   opening: number,
   closing: number,
-  charBeforeOpening: string | undefined
+  charBeforeOpening: string | undefined,
+  singleTilde: boolean
 ): { node: PhrasingContent; used: number } => {
   const openerCanClose = !isSpaceOrPunctuation(charBeforeOpening);
   const closerCanOpen = PUNCTUATION_PATTERN.test(link.url.at(-1) ?? "");
   if (marker === "~") {
-    return opening === 2 && closing === 2
-      ? { node: { type: "delete", children: [link] }, used: 2 }
+    return opening === closing &&
+      (opening === 2 || (singleTilde && opening === 1))
+      ? { node: { type: "delete", children: [link] }, used: opening }
       : { node: link, used: 0 };
   }
   if (
@@ -276,7 +279,8 @@ const splitAutolink = (
   protocol: string,
   boundaryIndex: number,
   before: Text | undefined,
-  source: string
+  source: string,
+  singleTilde: boolean
 ): PhrasingContent[] => {
   const label = node.children[0].value;
   let head = label.slice(0, boundaryIndex);
@@ -304,7 +308,8 @@ const splitAutolink = (
         marker,
         opening,
         closing.length,
-        source[start - opening - 1]
+        source[start - opening - 1],
+        singleTilde
       ));
       before.value = before.value.slice(0, -used || undefined);
     }
@@ -316,57 +321,67 @@ const splitAutolink = (
   ];
 };
 
+// Builds the visitor that splits each literal autolink at its first CJK
+// punctuation, given the source and the single-tilde setting
+const splitCjkAutolinks =
+  (source: string, singleTilde: boolean) =>
+  (node: Link, index: number | null | undefined, parent?: Parent) => {
+    if (!parent || typeof index !== "number") {
+      return;
+    }
+
+    if (!isAutolinkLiteral(node)) {
+      return;
+    }
+
+    if (!AUTOLINK_PREFIX_PATTERN.test(node.url)) {
+      return;
+    }
+
+    // Split the text rather than the URL, which has an extra http:// for
+    // www. links, then put that protocol back on the shortened URL
+    const label = node.children[0].value;
+    const protocol = node.url.slice(0, node.url.length - label.length);
+    const boundaryIndex = findCjkBoundaryIndex(label);
+    if (boundaryIndex === null || boundaryIndex === 0) {
+      return;
+    }
+
+    const previous = parent.children[index - 1];
+    const before = previous?.type === "text" ? (previous as Text) : undefined;
+    const nodes = splitAutolink(
+      node,
+      protocol,
+      boundaryIndex,
+      before,
+      source,
+      singleTilde
+    );
+    if (before?.value === "") {
+      parent.children.splice(index - 1, 2, ...nodes);
+      return index - 1 + nodes.length;
+    }
+    parent.children.splice(index, 1, ...nodes);
+    return index + nodes.length;
+  };
+
 /**
  * Remark plugin to split literal autolinks at CJK punctuation boundaries
  * so trailing text is not swallowed by the URL. When trailing text contains
  * further bare URLs (e.g. separated by fullwidth semicolons), those are
- * re-linkified as well.
+ * re-linkified as well. `singleTilde` decides if a lone `~` pair around the
+ * URL is strikethrough, as it does for remark-gfm.
  */
-const remarkCjkAutolinkBoundary: Plugin<[], Root> = () => (tree, file) => {
-  const source = String(file?.value ?? "");
-  visit(
-    tree,
-    "link",
-    (node: Link, index: number | null | undefined, parent?: Parent) => {
-      if (!parent || typeof index !== "number") {
-        return;
-      }
-
-      if (!isAutolinkLiteral(node)) {
-        return;
-      }
-
-      if (!AUTOLINK_PREFIX_PATTERN.test(node.url)) {
-        return;
-      }
-
-      // Split the text rather than the URL, which has an extra http:// for
-      // www. links, then put that protocol back on the shortened URL
-      const label = node.children[0].value;
-      const protocol = node.url.slice(0, node.url.length - label.length);
-      const boundaryIndex = findCjkBoundaryIndex(label);
-      if (boundaryIndex === null || boundaryIndex === 0) {
-        return;
-      }
-
-      const previous = parent.children[index - 1];
-      const before = previous?.type === "text" ? (previous as Text) : undefined;
-      const nodes = splitAutolink(
-        node,
-        protocol,
-        boundaryIndex,
-        before,
-        source
-      );
-      if (before?.value === "") {
-        parent.children.splice(index - 1, 2, ...nodes);
-        return index - 1 + nodes.length;
-      }
-      parent.children.splice(index, 1, ...nodes);
-      return index + nodes.length;
-    }
-  );
-};
+const createRemarkCjkAutolinkBoundary =
+  (singleTilde: boolean): Plugin<[], Root> =>
+  () =>
+  (tree, file) => {
+    visit(
+      tree,
+      "link",
+      splitCjkAutolinks(String(file?.value ?? ""), singleTilde)
+    );
+  };
 
 /**
  * Create a CJK plugin with optional configuration
@@ -379,10 +394,11 @@ export function createCjkPlugin(options: CjkPluginOptions = {}): CjkPlugin {
   const remarkPluginsBefore: Pluggable[] = [remarkCjkFriendly];
 
   // Plugins that must run AFTER remarkGfm
-  // - remarkCjkAutolinkBoundary needs GFM autolinks to be created first
+  // - the autolink boundary plugin needs GFM autolinks to be created first,
+  //   and is a bare plugin bound to singleTilde rather than a tuple
   // - remarkCjkFriendlyGfmStrikethrough enhances GFM strikethrough
   const remarkPluginsAfter: Pluggable[] = [
-    remarkCjkAutolinkBoundary,
+    createRemarkCjkAutolinkBoundary(singleTilde !== false),
     singleTilde === undefined
       ? remarkCjkFriendlyGfmStrikethrough
       : [remarkCjkFriendlyGfmStrikethrough, { singleTilde }],

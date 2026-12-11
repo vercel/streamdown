@@ -783,6 +783,17 @@ const useStreamdown = (
     [allowedTags]
   );
 
+  // @streamdown/cjk ends bare URLs at CJK punctuation, so repair must too.
+  // Memoized so repairStream keeps its state while the props are unchanged.
+  const hasCjk = Boolean(plugins?.cjk);
+  const effectiveRemendOptions = useMemo(
+    () =>
+      hasCjk && remendOptions?.cjkAutolinkBoundary === undefined
+        ? { ...remendOptions, cjkAutolinkBoundary: true }
+        : remendOptions,
+    [hasCjk, remendOptions]
+  );
+
   // Apply remend to fix incomplete markdown BEFORE parsing into blocks
   // This prevents partial list items from being interpreted as setext headings
   // Tail-bounded repair state for this message. It is checked against each
@@ -804,11 +815,11 @@ const useStreamdown = (
         streamRepairRef.current = repairStream(
           streamRepairRef.current,
           children,
-          remendOptions
+          effectiveRemendOptions
         );
         result = streamRepairRef.current.repaired;
       } else {
-        result = remend(children, remendOptions);
+        result = remend(children, effectiveRemendOptions);
       }
     }
 
@@ -832,7 +843,7 @@ const useStreamdown = (
     children,
     mode,
     shouldParseIncompleteMarkdown,
-    remendOptions,
+    effectiveRemendOptions,
     allowedTagNames,
     literalTagContent,
     parseMarkdownIntoBlocksFn,

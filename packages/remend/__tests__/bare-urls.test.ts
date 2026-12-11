@@ -90,12 +90,29 @@ describe("markers inside bare URLs", () => {
     );
   });
 
-  it("should end the URL at CJK punctuation like @streamdown/cjk", () => {
-    expect(remend("日本語版は **https://example.com/**、英語版")).toBe(
+  it("should keep URLs going past CJK punctuation like GFM by default", () => {
+    expect(remend("https://example.com/a、_next")).toBe(
+      "https://example.com/a、_next"
+    );
+    expect(remend("https://example.com/foo（bar）/_next")).toBe(
+      "https://example.com/foo（bar）/_next"
+    );
+    expect(remend("見て https://example.com/a。*b")).toBe(
+      "見て https://example.com/a。*b"
+    );
+  });
+
+  it("should end the URL at CJK punctuation with cjkAutolinkBoundary", () => {
+    const options = { cjkAutolinkBoundary: true };
+    expect(remend("日本語版は **https://example.com/**、英語版", options)).toBe(
       "日本語版は **https://example.com/**、英語版"
     );
-    expect(remend("見て __https://example.com/__。次")).toBe(
+    expect(remend("見て __https://example.com/__。次", options)).toBe(
       "見て __https://example.com/__。次"
+    );
+    // Markers after the punctuation are prose again and still get closed
+    expect(remend("https://example.com/a、_next", options)).toBe(
+      "https://example.com/a、_next_"
     );
   });
 

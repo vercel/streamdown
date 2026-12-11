@@ -395,7 +395,11 @@ describe("CJK (Chinese, Japanese, Korean) Friendly Support (#185)", () => {
 
     it("keeps bold around an autolink followed by CJK punctuation", () => {
       const { container } = render(
-        <Streamdown linkSafety={{ enabled: false }} plugins={{ cjk }}>
+        <Streamdown
+          linkSafety={{ enabled: false }}
+          mode="streaming"
+          plugins={{ cjk }}
+        >
           {"日本語版は **https://example.com/**、英語版は別ページです。"}
         </Streamdown>
       );
@@ -407,6 +411,19 @@ describe("CJK (Chinese, Japanese, Korean) Friendly Support (#185)", () => {
       expect(container.textContent).toBe(
         "日本語版は https://example.com/、英語版は別ページです。"
       );
+    });
+
+    it("keeps URLs past CJK punctuation intact while streaming without the plugin", () => {
+      const content = "見て https://example.com/a、_next";
+      const { container } = render(
+        <Streamdown linkSafety={{ enabled: false }} mode="streaming">
+          {content}
+        </Streamdown>
+      );
+
+      const link = container.querySelector('[data-streamdown="link"]');
+      expect(link?.textContent).toBe("https://example.com/a、_next");
+      expect(container.textContent).toBe(content);
     });
 
     it("keeps default autolink behavior without the CJK boundary plugin", () => {

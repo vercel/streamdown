@@ -710,6 +710,7 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     "見て ***https://example.com/***、次",
     "見て ***https://example.com/**、次",
     "見て ~~https://example.com/~~、次",
+    "見て ~https://example.com/~、次",
     "見て **www.example.com/**、次",
     "は**https://example.com/**、次",
     "see **https://example.com/a**。次",
@@ -726,5 +727,29 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     );
 
     expect(render(markdown)).toBe(expected);
+  });
+
+  it("should strike through an autolink between single tildes by default", () => {
+    expect(render("見て ~https://example.com/~、次")).toBe(
+      'root(paragraph("見て ",delete(link<https://example.com/>("https://example.com/")),"、次"))'
+    );
+  });
+
+  it("should leave single tildes literal when singleTilde is false", () => {
+    const plugin = createCjkPlugin({ singleTilde: false });
+    const noSingleTilde = unified()
+      .use(remarkParse)
+      .use(plugin.remarkPluginsBefore)
+      .use(remarkGfm, { singleTilde: false })
+      .use(plugin.remarkPluginsAfter);
+    const markdown = "見て ~https://example.com/~、次";
+
+    expect(
+      shape(
+        noSingleTilde.runSync(noSingleTilde.parse(markdown), markdown) as Root
+      )
+    ).toBe(
+      'root(paragraph("見て ~",link<https://example.com/>("https://example.com/"),"~、次"))'
+    );
   });
 });
