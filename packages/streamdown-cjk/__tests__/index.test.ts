@@ -1,4 +1,4 @@
-import type { Link, Root, Text } from "mdast";
+import type { Link, Paragraph, PhrasingContent, Root, Text } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
@@ -6,6 +6,8 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { describe, expect, it } from "vitest";
 import { cjk, createCjkPlugin } from "../index";
+
+const CJK_COMMA_OR_FULL_STOP = /[、。]/;
 
 describe("cjk", () => {
   describe("plugin properties", () => {
@@ -107,6 +109,29 @@ describe("CJK autolink boundary splitting", () => {
     });
     return texts;
   };
+
+  it.each([
+    ["***", ""],
+    ["___", ""],
+    ["~~~", ""],
+    ["*_", "*"],
+    ["_*", "_"],
+    ["*~", "*"],
+    ["~*", "~"],
+  ])("should trim only the final same-marker run (case %#)", async (delimiters, retained) => {
+    const tree = await processMarkdown(
+      `https://example.com/a${delimiters}、続き`
+    );
+
+    expect(getLinks(tree).map((link) => link.url)).toEqual([
+      `https://example.com/a${retained}`,
+    ]);
+    expect(
+      getTexts(tree)
+        .map((text) => text.value)
+        .join("")
+    ).toBe(`https://example.com/a${delimiters}、続き`);
+  });
 
   it("should split autolink at CJK full stop", async () => {
     const tree = await processMarkdown("请访问 https://example.com。谢谢");
@@ -471,6 +496,91 @@ describe("CJK autolink boundary plugin direct AST tests", () => {
     return plugin();
   };
 
+  it.each([
+    "*",
+    "_",
+    "~",
+  ])("should split long non-trailing %s runs without backtracking", (marker) => {
+    const transform = getPluginTransform();
+    // Exercise just the boundary transform so parser performance cannot mask
+    // a regression in delimiter extraction. No opening emphasis is needed.
+    for (const length of [25_000, 50_000, 100_000]) {
+      const head = `https://example.com/${marker.repeat(length)}a`;
+      const label = `${head}、続き`;
+      const tree: Root = {
+        type: "root",
+        children: [
+          {
+            type: "paragraph",
+            children: [
+              {
+                type: "link",
+                url: label,
+                children: [{ type: "text", value: label }],
+              },
+            ],
+          },
+        ],
+      };
+
+      const start = performance.now();
+      transform(tree);
+      const elapsed = performance.now() - start;
+
+      expect((tree.children[0] as Paragraph).children).toEqual([
+        {
+          type: "link",
+          url: head,
+          children: [{ type: "text", value: head }],
+        },
+        { type: "text", value: "、" },
+        { type: "text", value: "続き" },
+      ]);
+      // A generous ceiling (normally milliseconds), not a noisy timing ratio:
+      // the former quadratic regex takes seconds at these input sizes.
+      expect(elapsed).toBeLessThan(1000);
+    }
+  });
+
+  it.each([
+    "*",
+    "_",
+    "~",
+  ])("should extract a long trailing %s run", (marker) => {
+    const transform = getPluginTransform();
+    const closing = marker.repeat(100_000);
+    const head = "https://example.com/a";
+    const label = `${head}${closing}、続き`;
+    const tree: Root = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            {
+              type: "link",
+              url: label,
+              children: [{ type: "text", value: label }],
+            },
+          ],
+        },
+      ],
+    };
+
+    transform(tree);
+
+    expect((tree.children[0] as Paragraph).children).toEqual([
+      {
+        type: "link",
+        url: head,
+        children: [{ type: "text", value: head }],
+      },
+      { type: "text", value: closing },
+      { type: "text", value: "、" },
+      { type: "text", value: "続き" },
+    ]);
+  });
+
   it("should skip link nodes without parent (defensive guard)", () => {
     const transform = getPluginTransform();
 
@@ -552,5 +662,69 @@ describe("CJK punctuation boundary characters", () => {
       expect(links.length).toBe(1);
       expect(links[0].url).toBe("https://example.com");
     }
+  });
+});
+
+describe("Emphasis around autolinks before CJK punctuation", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(cjk.remarkPluginsBefore)
+    .use(remarkGfm)
+    .use(cjk.remarkPluginsAfter);
+
+  // Adjacent text nodes are merged so the split pieces compare equal to a
+  // single text node from the parser
+  const shape = (node: Root | PhrasingContent | Paragraph): string => {
+    if (node.type === "text") {
+      return JSON.stringify(node.value);
+    }
+    const children: string[] = [];
+    let text = "";
+    for (const child of "children" in node ? node.children : []) {
+      if (child.type === "text") {
+        text += child.value;
+        continue;
+      }
+      if (text) {
+        children.push(JSON.stringify(text));
+        text = "";
+      }
+      children.push(shape(child as PhrasingContent));
+    }
+    if (text) {
+      children.push(JSON.stringify(text));
+    }
+    const url = node.type === "link" ? `<${node.url}>` : "";
+    return `${node.type}${url}(${children.join(",")})`;
+  };
+
+  const render = (markdown: string) =>
+    shape(processor.runSync(processor.parse(markdown), markdown) as Root);
+
+  // GFM parses these correctly when a space separates the closing delimiter
+  // from the punctuation, so that output, minus the space, is the expectation
+  it.each([
+    "日本語版は **https://example.com/**、英語版は別ページです。",
+    "見て *https://example.com/*、次",
+    "見て __https://example.com/__、次",
+    "見て ***https://example.com/***、次",
+    "見て ***https://example.com/**、次",
+    "見て ~~https://example.com/~~、次",
+    "見て **www.example.com/**、次",
+    "は**https://example.com/**、次",
+    "see **https://example.com/a**。次",
+    "は__https://example.com/__、次",
+    "foo__https://example.com/__、次",
+    "見て \\*\\*https://example.com/**、次",
+    "見て https://example.com/**、次",
+  ])("should parse %s like GFM does with a space before the punctuation", (markdown) => {
+    const boundary = CJK_COMMA_OR_FULL_STOP.exec(markdown)?.index ?? -1;
+    const spaced = `${markdown.slice(0, boundary)} ${markdown.slice(boundary)}`;
+    const expected = render(spaced).replace(
+      ` ${markdown[boundary]}`,
+      markdown[boundary]
+    );
+
+    expect(render(markdown)).toBe(expected);
   });
 });

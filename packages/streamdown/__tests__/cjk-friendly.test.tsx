@@ -393,6 +393,22 @@ describe("CJK (Chinese, Japanese, Korean) Friendly Support (#185)", () => {
       expect(container.textContent).toBe(autolinkContent);
     });
 
+    it("keeps bold around an autolink followed by CJK punctuation", () => {
+      const { container } = render(
+        <Streamdown linkSafety={{ enabled: false }} plugins={{ cjk }}>
+          {"日本語版は **https://example.com/**、英語版は別ページです。"}
+        </Streamdown>
+      );
+
+      const link = container.querySelector(
+        '[data-streamdown="strong"] > [data-streamdown="link"]'
+      );
+      expect(link?.getAttribute("href")).toBe("https://example.com/");
+      expect(container.textContent).toBe(
+        "日本語版は https://example.com/、英語版は別ページです。"
+      );
+    });
+
     it("keeps default autolink behavior without the CJK boundary plugin", () => {
       const autolinkContent = "请访问 https://example.com。谢谢";
       const { container } = render(
