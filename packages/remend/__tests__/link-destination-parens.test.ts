@@ -1,6 +1,9 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it } from "vitest";
-import remend, { INCOMPLETE_IMAGE_PLACEHOLDER } from "../src";
+import remend, {
+  INCOMPLETE_IMAGE_PLACEHOLDER,
+  isWithinLinkOrImageUrl,
+} from "../src";
 
 // CommonMark lets a link destination contain parentheses when they are
 // balanced, backslash-escaped, or inside a <...> destination, and lets a
@@ -140,5 +143,46 @@ describe("data URL destinations", () => {
   it("keeps a short data URL unchanged", () => {
     const text = "![pixel](data:image/gif;base64,R0lGODlhAQABAAAAACw=)";
     expect(remend(text)).toBe(text);
+  });
+});
+
+// The emphasis checks ask the URL mask whether a delimiter sits inside a link
+// destination. The mask has to end each destination where findLinkClose does,
+// or a "_", "*" or "~~" after a nested "(" reads as prose and gets a closer.
+describe("emphasis delimiters inside a destination with parentheses", () => {
+  it("leaves delimiters after a nested parenthesis alone", () => {
+    const cases = [
+      "See [x](https://e.org/A_(b)*c) here",
+      "See [x](https://e.org/A_(b)_c) here",
+      "See [x](https://e.org/A_(b)_c_(d)_e) here",
+      "[a](http://x.com/a_(b_(c))_d) ok",
+      "See [the list](https://en.wikipedia.org/wiki/List_of_The_Office_(American_TV_series)_episodes).",
+    ];
+    for (const text of cases) {
+      expect(remend(text), text).toBe(text);
+    }
+  });
+
+  it("still closes emphasis opened outside the link", () => {
+    expect(remend("**See [x](https://e.org/A_(b~~c))")).toBe(
+      "**See [x](https://e.org/A_(b~~c))**"
+    );
+    expect(remend("_See [x](https://e.org/A_(b)_c) and *more")).toBe(
+      "_See [x](https://e.org/A_(b)_c) and *more*_"
+    );
+  });
+
+  it("ends the destination at its own closing parenthesis", () => {
+    // The "*" after the link is prose, so it still gets closed
+    expect(remend("[x](https://e.org/A_(b)) and *bold")).toBe(
+      "[x](https://e.org/A_(b)) and *bold*"
+    );
+  });
+
+  it("reports positions in the whole destination as inside the URL", () => {
+    const text = "See [x](https://e.org/A_(b)*c) here *x*";
+    expect(isWithinLinkOrImageUrl(text, text.indexOf("*"))).toBe(true);
+    expect(isWithinLinkOrImageUrl(text, text.indexOf("c)"))).toBe(true);
+    expect(isWithinLinkOrImageUrl(text, text.lastIndexOf("*"))).toBe(false);
   });
 });
