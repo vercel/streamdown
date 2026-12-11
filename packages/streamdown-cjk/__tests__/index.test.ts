@@ -1,4 +1,4 @@
-import type { Link, Root, Text } from "mdast";
+import type { Link, Paragraph, PhrasingContent, Root, Text } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkStringify from "remark-stringify";
@@ -6,6 +6,8 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { describe, expect, it } from "vitest";
 import { cjk, createCjkPlugin } from "../index";
+
+const CJK_COMMA_OR_FULL_STOP = /[、。]/;
 
 describe("cjk", () => {
   describe("plugin properties", () => {
@@ -529,5 +531,69 @@ describe("CJK punctuation boundary characters", () => {
       expect(links.length).toBe(1);
       expect(links[0].url).toBe("https://example.com");
     }
+  });
+});
+
+describe("Emphasis around autolinks before CJK punctuation", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(cjk.remarkPluginsBefore)
+    .use(remarkGfm)
+    .use(cjk.remarkPluginsAfter);
+
+  // Adjacent text nodes are merged so the split pieces compare equal to a
+  // single text node from the parser
+  const shape = (node: Root | PhrasingContent | Paragraph): string => {
+    if (node.type === "text") {
+      return JSON.stringify(node.value);
+    }
+    const children: string[] = [];
+    let text = "";
+    for (const child of "children" in node ? node.children : []) {
+      if (child.type === "text") {
+        text += child.value;
+        continue;
+      }
+      if (text) {
+        children.push(JSON.stringify(text));
+        text = "";
+      }
+      children.push(shape(child as PhrasingContent));
+    }
+    if (text) {
+      children.push(JSON.stringify(text));
+    }
+    const url = node.type === "link" ? `<${node.url}>` : "";
+    return `${node.type}${url}(${children.join(",")})`;
+  };
+
+  const render = (markdown: string) =>
+    shape(processor.runSync(processor.parse(markdown), markdown) as Root);
+
+  // GFM parses these correctly when a space separates the closing delimiter
+  // from the punctuation, so that output, minus the space, is the expectation
+  it.each([
+    "日本語版は **https://example.com/**、英語版は別ページです。",
+    "見て *https://example.com/*、次",
+    "見て __https://example.com/__、次",
+    "見て ***https://example.com/***、次",
+    "見て ***https://example.com/**、次",
+    "見て ~~https://example.com/~~、次",
+    "見て **www.example.com/**、次",
+    "は**https://example.com/**、次",
+    "see **https://example.com/a**。次",
+    "は__https://example.com/__、次",
+    "foo__https://example.com/__、次",
+    "見て \\*\\*https://example.com/**、次",
+    "見て https://example.com/**、次",
+  ])("should parse %s like GFM does with a space before the punctuation", (markdown) => {
+    const boundary = CJK_COMMA_OR_FULL_STOP.exec(markdown)?.index ?? -1;
+    const spaced = `${markdown.slice(0, boundary)} ${markdown.slice(boundary)}`;
+    const expected = render(spaced).replace(
+      ` ${markdown[boundary]}`,
+      markdown[boundary]
+    );
+
+    expect(render(markdown)).toBe(expected);
   });
 });

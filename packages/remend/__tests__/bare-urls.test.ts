@@ -90,6 +90,15 @@ describe("markers inside bare URLs", () => {
     );
   });
 
+  it("should end the URL at CJK punctuation like @streamdown/cjk", () => {
+    expect(remend("日本語版は **https://example.com/**、英語版")).toBe(
+      "日本語版は **https://example.com/**、英語版"
+    );
+    expect(remend("見て __https://example.com/__。次")).toBe(
+      "見て __https://example.com/__。次"
+    );
+  });
+
   it("should heal markers in text GFM doesn't link", () => {
     // http:// right after a letter isn't a link
     expect(remend("abchttps://example.com/_a")).toBe(
