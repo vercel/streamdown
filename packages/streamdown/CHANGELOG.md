@@ -1,5 +1,14 @@
 # streamdown
 
+## 2.8.3
+
+### Patch Changes
+
+- 16f379e: Add a `singleTilde` option to `createCjkPlugin`. Set it to `false` to keep `~text~` literal while still rendering `~~text~~` as strikethrough. Streamdown applies the explicit setting to directly registered GFM plugins so they do not parse single tildes as strikethrough when disabled. Omitting the option preserves existing behavior.
+- 46bb046: Strip fenced code in `detectTextDirection` with a linear scan instead of a backreference regex (CodeQL `js/polynomial-redos`). Output is unchanged.
+- 6058d2a: Apply changes to `urlTransform`, `allowElement`, `allowedElements`, `disallowedElements`, `unwrapDisallowed` and `remarkRehypeOptions` when the Markdown content stays the same, in both `static` and `streaming` modes.
+- 9c2445d: Add a `streamdown/core` entry that does not import `rehype-raw` (and its `hast-util-raw`/`parse5` dependencies), so apps that never render raw HTML no longer bundle them. The `streamdown` entry is unchanged and still renders raw HTML by default. Raw HTML detection no longer imports `rehype-raw`; to use `rehype-raw` with `streamdown/core`, register it with `registerRawHtmlPlugin`.
+
 ## 2.8.2
 
 ### Patch Changes
