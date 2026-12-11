@@ -1063,8 +1063,30 @@ const useStreamdown = (
     if (plugins?.cjk) {
       result = [...result, ...plugins.cjk.remarkPluginsBefore];
     }
-    // Default plugins (includes remarkGfm)
-    result = [...result, ...remarkPlugins];
+    // Default plugins (includes remarkGfm). A CJK `singleTilde` choice must
+    // also reach GFM, which can parse a single tilde even if the CJK extension
+    // rejects it.
+    const singleTilde = plugins?.cjk?.singleTilde;
+    if (singleTilde === undefined) {
+      result = [...result, ...remarkPlugins];
+    } else {
+      const withGfmSingleTilde = (plugin: Pluggable): Pluggable => {
+        if (plugin === remarkGfm) {
+          return [remarkGfm, { singleTilde }];
+        }
+        if (!Array.isArray(plugin)) {
+          return plugin;
+        }
+        const [attacher, options, ...rest] = plugin;
+        if (attacher !== remarkGfm || options === false) {
+          return plugin;
+        }
+        const existingOptions =
+          options !== null && typeof options === "object" ? options : undefined;
+        return [attacher, { ...existingOptions, singleTilde }, ...rest];
+      };
+      result = [...result, ...remarkPlugins.map(withGfmSingleTilde)];
+    }
     // Optionally strip GFM autolink-literal links for disabled protocols
     // (e.g. mailto). Runs right after remarkGfm since it inspects the
     // link nodes remarkGfm's autolink-literal extension creates. Skipped
