@@ -544,6 +544,17 @@ const sameValue = (
   return false;
 };
 
+// react-markdown options that Streamdown forwards to `Markdown` untouched.
+// Arrays and option objects are compared by value so inline literals like
+// `disallowedElements={["em"]}` don't defeat memoization; functions use identity.
+const sameMarkdownOptions = (prevProps: Options, nextProps: Options): boolean =>
+  prevProps.urlTransform === nextProps.urlTransform &&
+  prevProps.allowElement === nextProps.allowElement &&
+  prevProps.unwrapDisallowed === nextProps.unwrapDisallowed &&
+  sameValue(prevProps.allowedElements, nextProps.allowedElements) &&
+  sameValue(prevProps.disallowedElements, nextProps.disallowedElements) &&
+  sameValue(prevProps.remarkRehypeOptions, nextProps.remarkRehypeOptions);
+
 export const Block = memo(
   // Destructure internal props to prevent them from leaking to the DOM
   ({
@@ -633,6 +644,10 @@ export const Block = memo(
 
     // Check if remarkPlugins changed (reference comparison)
     if (prevProps.remarkPlugins !== nextProps.remarkPlugins) {
+      return false;
+    }
+
+    if (!sameMarkdownOptions(prevProps, nextProps)) {
       return false;
     }
 
@@ -1392,6 +1407,7 @@ const areStreamdownPropsEqual = (
   sameValue(prevProps.allowedTags, nextProps.allowedTags) &&
   sameValue(prevProps.icons, nextProps.icons) &&
   sameValue(prevProps.remend, nextProps.remend) &&
+  sameMarkdownOptions(prevProps, nextProps) &&
   sameRootAttributes(prevProps, nextProps);
 
 interface StreamdownDefaults {

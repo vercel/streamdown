@@ -319,3 +319,121 @@ describe("Streamdown prop changes with unchanged Markdown", () => {
     expect(renderSpy.mock.calls.length).toBe(calls);
   });
 });
+
+describe("react-markdown option changes with unchanged Markdown", () => {
+  const linkSafety = { enabled: false };
+  const md = "Hello *world* and [a link](https://example.com/a)";
+  const rewrite = (url: string) => url.replace("example.com", "rewritten.test");
+
+  for (const mode of ["static", "streaming"] as const) {
+    describe(`${mode} mode`, () => {
+      const renderWith = (props: Partial<Parameters<typeof Streamdown>[0]>) => (
+        <Streamdown linkSafety={linkSafety} mode={mode} {...props}>
+          {md}
+        </Streamdown>
+      );
+
+      it("applies changed urlTransform and disallowedElements together", () => {
+        const { container, rerender } = render(renderWith({}));
+        expect(container.querySelector("a")?.getAttribute("href")).toBe(
+          "https://example.com/a"
+        );
+        expect(container.querySelector("em")).not.toBeNull();
+        rerender(
+          renderWith({ disallowedElements: ["em"], urlTransform: rewrite })
+        );
+        expect(container.querySelector("a")?.getAttribute("href")).toContain(
+          "rewritten.test"
+        );
+        expect(container.querySelector("em")).toBeNull();
+      });
+
+      it("applies a changed urlTransform", () => {
+        const { container, rerender } = render(renderWith({}));
+        rerender(renderWith({ urlTransform: rewrite }));
+        expect(container.querySelector("a")?.getAttribute("href")).toContain(
+          "rewritten.test"
+        );
+      });
+
+      it("applies changed disallowedElements", () => {
+        const { container, rerender } = render(renderWith({}));
+        rerender(renderWith({ disallowedElements: ["em"] }));
+        expect(container.querySelector("em")).toBeNull();
+      });
+
+      it("applies changed allowedElements", () => {
+        const { container, rerender } = render(renderWith({}));
+        rerender(renderWith({ allowedElements: ["p", "a"] }));
+        expect(container.querySelector("em")).toBeNull();
+        expect(container.querySelector("a")).not.toBeNull();
+      });
+
+      it("applies a changed allowElement", () => {
+        const { container, rerender } = render(renderWith({}));
+        rerender(
+          renderWith({ allowElement: (element) => element.tagName !== "em" })
+        );
+        expect(container.querySelector("em")).toBeNull();
+      });
+
+      it("applies a changed unwrapDisallowed", () => {
+        const { container, rerender } = render(
+          renderWith({ disallowedElements: ["em"] })
+        );
+        expect(container.textContent).not.toContain("world");
+        rerender(
+          renderWith({ disallowedElements: ["em"], unwrapDisallowed: true })
+        );
+        expect(container.querySelector("em")).toBeNull();
+        expect(container.textContent).toContain("world");
+      });
+
+      it("applies changed remarkRehypeOptions", () => {
+        const footnotes = "Note[^1]\n\n[^1]: the note";
+        const { container, rerender } = render(
+          <Streamdown mode={mode}>{footnotes}</Streamdown>
+        );
+        expect(container.querySelector("h2")?.textContent).toBe("Footnotes");
+        rerender(
+          <Streamdown
+            mode={mode}
+            remarkRehypeOptions={{ footnoteLabel: "Notes" }}
+          >
+            {footnotes}
+          </Streamdown>
+        );
+        expect(container.querySelector("h2")?.textContent).toBe("Notes");
+      });
+
+      it("does not re-render when option literals are structurally equal", () => {
+        const renderSpy = vi.fn();
+        const Probe = ({
+          children,
+        }: ExtraProps & { children?: React.ReactNode }) => {
+          renderSpy();
+          return <p>{children}</p>;
+        };
+        const props = () => ({
+          allowedElements: ["p", "em"],
+          components: { p: Probe },
+          disallowedElements: ["h1"],
+          remarkRehypeOptions: { footnoteLabel: "Notes" },
+          urlTransform: rewrite,
+        });
+        const { rerender } = render(
+          <Streamdown mode={mode} {...props()}>
+            hello
+          </Streamdown>
+        );
+        const calls = renderSpy.mock.calls.length;
+        rerender(
+          <Streamdown mode={mode} {...props()}>
+            hello
+          </Streamdown>
+        );
+        expect(renderSpy.mock.calls.length).toBe(calls);
+      });
+    });
+  }
+});
