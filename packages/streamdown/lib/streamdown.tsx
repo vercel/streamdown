@@ -16,7 +16,6 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { harden } from "rehype-harden";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remend, { type RemendOptions } from "remend";
@@ -46,6 +45,7 @@ import { PrefixContext } from "./prefix-context";
 import { preprocessCustomTags } from "./preprocess-custom-tags";
 import { preprocessLiteralTagContent } from "./preprocess-literal-tag-content";
 import { rehypeBlockDirection } from "./rehype/block-direction";
+import { rehypeHarden } from "./rehype/harden";
 import { rehypeLiteralTagContent } from "./rehype/literal-tag-content";
 import { rehypeRootDirection } from "./rehype/root-direction";
 import { remarkCodeMeta } from "./remark/code-meta";
@@ -436,7 +436,7 @@ export const defaultRehypePlugins: Record<string, Pluggable> = {
   sanitize: [rehypeSanitize, defaultSanitizeSchema],
   undoubleClobberPrefix: rehypeUndoubleClobberPrefix,
   harden: [
-    harden,
+    rehypeHarden,
     {
       allowedImagePrefixes: ["*"],
       allowedLinkPrefixes: ["*"],
