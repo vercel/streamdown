@@ -52,6 +52,29 @@ describe("createCjkPlugin", () => {
     expect(plugin1.remarkPluginsBefore).not.toBe(plugin2.remarkPluginsBefore);
     expect(plugin1.remarkPluginsAfter).not.toBe(plugin2.remarkPluginsAfter);
   });
+
+  it("preserves single tildes as text when singleTilde is false", async () => {
+    const plugin = createCjkPlugin({ singleTilde: false });
+    const processor = unified()
+      .use(remarkParse)
+      .use(plugin.remarkPluginsBefore)
+      .use(remarkGfm, { singleTilde: false })
+      .use(plugin.remarkPluginsAfter);
+    const tree = await processor.run(processor.parse("~単語~ and ~~二重~~"));
+
+    expect(tree).toMatchObject({
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "text", value: "~単語~ and " },
+            { type: "delete", children: [{ type: "text", value: "二重" }] },
+          ],
+        },
+      ],
+    });
+  });
 });
 
 describe("CJK autolink boundary splitting", () => {

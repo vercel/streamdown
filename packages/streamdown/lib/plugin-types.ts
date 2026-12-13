@@ -170,6 +170,13 @@ export interface CjkPlugin {
    * (e.g., remark-cjk-friendly which modifies emphasis handling)
    */
   remarkPluginsBefore: Pluggable[];
+  /**
+   * Set to `false` to leave `~text~` literal while still rendering `~~text~~`
+   * as strikethrough. Streamdown applies an explicit value to directly
+   * registered `remarkGfm` plugins, not to plugins inside presets.
+   * When omitted, Streamdown leaves the GFM configuration unchanged.
+   */
+  singleTilde?: boolean | undefined;
   type: "cjk";
 }
 

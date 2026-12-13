@@ -1,7 +1,7 @@
 import { type HTMLAttributes, useContext, useEffect, useState } from "react";
-import { StreamdownContext } from "../../index";
 import { useCodePlugin } from "../plugin-context";
 import type { BundledLanguage, HighlightResult } from "../plugin-types";
+import { StreamdownContext } from "../streamdown-context";
 import { CodeBlockBody } from "./body";
 
 type HighlightedCodeBlockBodyProps = HTMLAttributes<HTMLDivElement> & {

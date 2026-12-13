@@ -3,13 +3,13 @@ import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";
 import type { ComponentType, JSX, ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import rehypeRaw from "rehype-raw";
 import remarkParse from "remark-parse";
 import type { Options as RemarkRehypeOptions } from "remark-rehype";
 import remarkRehype from "remark-rehype";
 import type { PluggableList } from "unified";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
+import { hasRawHtmlPlugin } from "./raw-html-plugins";
 import { remarkEscapeHtml } from "./remark/escape-html";
 
 export interface ExtraProps {
@@ -175,7 +175,12 @@ class ProcessorCache {
       ? serializeOptions(remarkRehypeOptions)
       : "";
 
-    const key = `${remarkKey}::${rehypeKey}::${optionsKey}`;
+    // Whether HTML is escaped depends on the raw-HTML plugin registry, so a
+    // plugin registered after first render must not reuse an escaping processor.
+    const rawKey =
+      rehypePlugins && hasRawHtmlPlugin(rehypePlugins) ? "raw" : "";
+
+    const key = `${remarkKey}::${rehypeKey}::${optionsKey}::${rawKey}`;
 
     // Cache the key in WeakMap for this options object
     this.keyCache.set(options, key);
@@ -242,18 +247,13 @@ const getCachedProcessor = (options: Readonly<Options>) => {
   return processor;
 };
 
-const hasRehypeRaw = (plugins: PluggableList): boolean =>
-  plugins.some((plugin) =>
-    Array.isArray(plugin) ? plugin[0] === rehypeRaw : plugin === rehypeRaw
-  );
-
 const createProcessor = (options: Readonly<Options>) => {
   const rehypePlugins = options.rehypePlugins || EMPTY_PLUGINS;
   const remarkPlugins = options.remarkPlugins || EMPTY_PLUGINS;
 
   // When rehype-raw is NOT present, escape HTML to display it as text
   // When rehype-raw IS present, HTML is processed normally
-  const finalRemarkPlugins = hasRehypeRaw(rehypePlugins)
+  const finalRemarkPlugins = hasRawHtmlPlugin(rehypePlugins)
     ? remarkPlugins
     : [...remarkPlugins, remarkEscapeHtml];
 
