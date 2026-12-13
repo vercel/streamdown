@@ -29,7 +29,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
-    "rehype-harden": "^1.1.9",
+    "rehype-harden": "^1.1.11",
     "rehype-katex": "^7.0.1",
     "rehype-raw": "^7.0.0",
     "remark-cjk-friendly": "^2.3.4",
