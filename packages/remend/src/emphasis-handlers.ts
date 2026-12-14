@@ -15,6 +15,8 @@ import { isWhitespaceChar } from "./utils";
 export interface EmphasisFlags {
   bold: boolean;
   boldItalic: boolean;
+  /** Whether CJK punctuation ends a bare URL, as with @streamdown/cjk */
+  cjkAutolinkBoundary: boolean;
   inlineCode: boolean;
   /** Whether a lone `$` opens math, which hides the markers inside it */
   inlineMath: boolean;
@@ -420,12 +422,21 @@ const healFrom = (
 
 const healEmphasis = (text: string, flags: EmphasisFlags): string => {
   const insertAt = findInsertionPoint(text);
-  const match = matchDelimiterRuns(text, flags.inlineMath);
+  const match = matchDelimiterRuns(
+    text,
+    flags.inlineMath,
+    flags.cjkAutolinkBoundary
+  );
   const last = match.runs.at(-1);
   const trailing =
     last && last.index + last.length === insertAt ? last : undefined;
   const context = {
-    base: prepareHeal(text, insertAt, flags.inlineMath),
+    base: prepareHeal(
+      text,
+      insertAt,
+      flags.inlineMath,
+      flags.cjkAutolinkBoundary
+    ),
     flags,
     gates: prepareGates(text, insertAt, match),
     insertAt,
@@ -442,7 +453,8 @@ const healEmphasis = (text: string, flags: EmphasisFlags): string => {
   if (trailing && trailing.count < trailing.length) {
     const prefix = matchDelimiterRuns(
       text.slice(0, trailing.index),
-      flags.inlineMath
+      flags.inlineMath,
+      flags.cjkAutolinkBoundary
     );
     const asText = { ...trailing, count: trailing.length };
     const streaming = trailing.count > 0 || trailing.closesPartially;
