@@ -322,6 +322,54 @@ const markAnimatedAncestors = (ancestors: Node[]): void => {
   }
 };
 
+// Within these common BMP ranges we can use code units directly. CRLF
+// already stays together in the whitespace handling below. Keep a character
+// on each edge for Intl (e.g. the e in "cafe\u0301" belongs to the accent).
+const SIMPLE_RUN_RE =
+  /[\p{ASCII}\u00A0-\u02FF\u2010-\u2027\u3000-\u3029\u3041-\u3096\u30A0-\u30FF\u3400-\u9FFF\uAC00-\uD7A3\uFF01-\uFF60]{2,}/gu;
+let graphemeSegmenter: Intl.Segmenter | undefined;
+
+const animationCharacters = (text: string): Iterable<string> => {
+  if (text.length < 2 || typeof Intl === "undefined" || !Intl.Segmenter) {
+    return text;
+  }
+  const result: string[] = [];
+  const appendGraphemes = (start: number, end: number) => {
+    graphemeSegmenter ??= new Intl.Segmenter(undefined, {
+      granularity: "grapheme",
+    });
+    for (const { segment } of graphemeSegmenter.segment(
+      text.slice(start, end)
+    )) {
+      result.push(segment);
+    }
+  };
+  let cursor = 0;
+  for (const { 0: run, index } of text.matchAll(SIMPLE_RUN_RE)) {
+    if (run.length === text.length) {
+      return text;
+    }
+    // Keep short runs in the same segmenter call in emoji-heavy text.
+    if (run.length < 8) {
+      continue;
+    }
+    const from = index === 0 ? 0 : index + 1;
+    const end = index + run.length;
+    const to = end === text.length ? end : end - 1;
+    if (cursor < from) {
+      appendGraphemes(cursor, from);
+    }
+    for (let i = from; i < to; i++) {
+      result.push(text.charAt(i));
+    }
+    cursor = to;
+  }
+  if (cursor < text.length) {
+    appendGraphemes(cursor, text.length);
+  }
+  return result;
+};
+
 /**
  * Split text into animateable units. Trailing whitespace is glued onto the
  * preceding visible token so it lives inside the same `<span>` — otherwise a
@@ -334,7 +382,7 @@ const splitByWord = (text: string): string[] => {
   let inWhitespace = false;
   let prevCjk = false;
 
-  for (const char of text) {
+  for (const char of animationCharacters(text)) {
     const isWs = WHITESPACE_RE.test(char);
     const isCjk = !isWs && CJK_RE.test(char);
     // CJK has no inter-word spaces, so every CJK character starts a new unit
@@ -369,7 +417,7 @@ const splitByChar = (text: string): string[] => {
   const parts: string[] = [];
   let wsBuffer = "";
 
-  for (const char of text) {
+  for (const char of animationCharacters(text)) {
     if (WHITESPACE_RE.test(char)) {
       if (
         parts.length > 0 &&
