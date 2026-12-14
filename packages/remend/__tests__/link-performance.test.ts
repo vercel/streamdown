@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import remend from "../src";
+import remend, { isWithinLinkOrImageUrl } from "../src";
 
 const bestTime = (input: string, options: Parameters<typeof remend>[1]) => {
   remend(input, options);
@@ -49,6 +49,32 @@ describe("link destination scanning", () => {
     expect(bestTime(large, options) / bestTime(small, options)).toBeLessThan(
       10
     );
+  });
+});
+
+describe("link URL mask", () => {
+  const maskTime = (text: string) => {
+    // Each call gets a fresh string so the memoized scan is rebuilt
+    let best = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 5; i++) {
+      const input = `${text}${i}`;
+      const start = performance.now();
+      isWithinLinkOrImageUrl(input, 5);
+      best = Math.min(best, performance.now() - start);
+    }
+    return best;
+  };
+
+  it("stays linear for many invalid destinations on one line", () => {
+    // Each "](" opens a destination that isn't valid CommonMark ("b" then a
+    // word that isn't a title), so its end falls back to the first ")" after
+    // it. With no ")" on the line, searching for it again from every opener is
+    // quadratic.
+    const make = (n: number) => "[a](b c ".repeat(n);
+    const small = make(10_000);
+    const large = make(40_000);
+
+    expect(maskTime(large) / maskTime(small)).toBeLessThan(10);
   });
 });
 
