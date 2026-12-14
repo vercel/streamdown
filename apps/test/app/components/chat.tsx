@@ -18,12 +18,10 @@ import {
 } from "react";
 import ReactMarkdown from "react-markdown";
 import { harden } from "rehype-harden";
-import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkCjkFriendlyGfmStrikethrough from "remark-cjk-friendly-gfm-strikethrough";
 import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import { Streamdown } from "streamdown";
 import "streamdown/styles.css";
 import { Button } from "@/components/ui/button";
@@ -481,14 +479,11 @@ export const Chat = ({ models }: ChatProps) => {
                             },
                           ],
                           rehypeRaw,
-                          [
-                            rehypeKatex,
-                            { errorColor: "var(--color-muted-foreground)" },
-                          ],
+                          math.rehypePlugin,
                         ]}
                         remarkPlugins={[
                           [remarkGfm, {}],
-                          [remarkMath, { singleDollarTextMath: false }],
+                          math.remarkPlugin,
                           [remarkCjkFriendly, {}],
                           [remarkCjkFriendlyGfmStrikethrough, {}],
                         ]}

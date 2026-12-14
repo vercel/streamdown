@@ -34,6 +34,7 @@
       "lodash-es": "^4.18.1",
 
       "@modelcontextprotocol/server@>=2.0.0 <2.3.0": "^2.3.0",
+      "@vercel/geistdocs>mermaid": "^12.2.0",
       "brace-expansion@>=5.0.0 <5.0.12": "^5.0.12",
       "browserslist@<4.28.7": "^4.28.7",
       "dompurify@<3.4.17": "^3.4.17",
