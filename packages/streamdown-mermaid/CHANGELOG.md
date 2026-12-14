@@ -1,5 +1,11 @@
 # @streamdown/mermaid
 
+## 1.0.6
+
+### Patch Changes
+
+- 4a65c98: Isolate each view's Mermaid configuration and serialize initialization with rendering so permissive settings cannot leak into default-configured diagrams sharing the plugin or Mermaid singleton.
+
 ## 1.0.5
 
 ### Patch Changes
