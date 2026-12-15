@@ -73,7 +73,7 @@ const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
   const stripped = stripFencedCode(text)
     .replace(/`[^`]*`/g, "") // inline code
     .replace(/<!--[\s\S]*?-->/g, "") // HTML comments, `<!---->` placeholders
-    .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s[^<>]*)?>/g, "") // HTML / custom tags
+    .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s(?:"[^"]*"|'[^']*'|[^"'<>])*)?>/g, "") // HTML / custom tags
     .replace(/^#{1,6}\s+/gm, "") // headings
     .replace(/(\*{1,3}|_{1,3})/g, "") // bold/italic
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // links (keep text)

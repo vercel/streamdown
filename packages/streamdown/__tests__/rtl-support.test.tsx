@@ -458,6 +458,26 @@ Mixed paragraph: Hello مرحبا World عالم.
       expect(directions.slice(1)).toEqual(tokens.slice(1).map(() => "rtl"));
     });
 
+    it.each([
+      '<span title="before > many Latin attribute letters">مرحبا</span>',
+      "<span title='a < b > many Latin attribute letters'>مرحبا</span>",
+    ])("ignores quoted angle brackets in %s", (text) => {
+      const view = (isAnimating: boolean) => (
+        <Streamdown dir="auto" isAnimating={isAnimating}>
+          {text}
+        </Streamdown>
+      );
+      const { container, rerender } = render(view(true));
+      const paragraph = () => container.querySelector("p");
+
+      expect(paragraph()?.textContent).toBe("مرحبا");
+      expect(paragraph()?.getAttribute("dir")).toBe("rtl");
+
+      rerender(view(false));
+
+      expect(paragraph()?.getAttribute("dir")).toBe("rtl");
+    });
+
     it('counts letters once a block is finished with dir="auto"', () => {
       const sentence = "React و Vue دو کتابخانه‌ی محبوب هستند";
       const view = (isAnimating: boolean) => (
