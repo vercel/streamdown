@@ -163,7 +163,9 @@ class ProcessorCache {
           // Plugin without options
           result += getPluginId(plugin);
         } else {
-          result += String(plugin);
+          // Presets can contain nested plugins, options, and settings. String
+          // coercion collapses every preset to the same "[object Object]" key.
+          result += serializeOptions(plugin);
         }
       }
       return result;
