@@ -1,13 +1,22 @@
-import type { DetailedHTMLProps, ImgHTMLAttributes } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type {
+  CSSProperties,
+  DetailedHTMLProps,
+  ImgHTMLAttributes,
+} from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { INCOMPLETE_IMAGE_PLACEHOLDER } from "remend";
 import { useIcons } from "./icon-context";
 import type { ExtraProps } from "./markdown";
 import { useCn } from "./prefix-context";
+import { StreamdownContext } from "./streamdown-context";
 import { useTranslations } from "./translations-context";
 import { save } from "./utils";
 
 const fileExtensionPattern = /\.[^/.]+$/;
+
+// The `inline-block` class keeps an image in the line of text around it.
+// Unstyled drops the class, so it sets the display inline instead.
+const UNSTYLED_WRAPPER_STYLE: CSSProperties = { display: "inline-block" };
 
 type ImageComponentProps = DetailedHTMLProps<
   ImgHTMLAttributes<HTMLImageElement>,
@@ -32,6 +41,8 @@ export const ImageComponent = ({
 }: ImageComponentProps) => {
   const { DownloadIcon } = useIcons();
   const cn = useCn();
+  const { unstyled } = useContext(StreamdownContext);
+  const wrapperStyle = unstyled ? UNSTYLED_WRAPPER_STYLE : undefined;
   const imgRef = useRef<HTMLImageElement>(null);
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
@@ -135,6 +146,7 @@ export const ImageComponent = ({
         data-incomplete="true"
         data-streamdown="image-wrapper"
         dir={dir}
+        style={wrapperStyle}
       >
         <div
           className={cn("h-24 w-48 animate-pulse rounded-lg bg-muted")}
@@ -149,6 +161,7 @@ export const ImageComponent = ({
       className={cn("group relative my-4 inline-block")}
       data-streamdown="image-wrapper"
       dir={dir}
+      style={wrapperStyle}
     >
       {/** biome-ignore lint/performance/noImgElement: "streamdown is framework-agnostic" */}
       {/** biome-ignore lint/correctness/useImageSize: "unknown size" */}

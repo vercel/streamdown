@@ -23,6 +23,10 @@ type CodeBlockBodyProps = ComponentProps<"div"> & {
 // Base line classes string (merged without prefix for memoization)
 const LINE_CLASSES_BASE = baseCn("block");
 
+// The `block` class puts each line on its own row: no newline separates the
+// lines. Unstyled drops the class, so it sets the display inline instead.
+const UNSTYLED_LINE_STYLE: CSSProperties = { display: "block" };
+
 // Base line numbers class string (merged without prefix for memoization)
 const LINE_NUMBER_CLASSES_BASE = baseCn(
   "block",
@@ -160,6 +164,7 @@ export const CodeBlockBody = memo(
                 className={lineNumbers ? lineNumberClasses : baseLineClasses}
                 // biome-ignore lint/suspicious/noArrayIndexKey: "This is a stable key."
                 key={index}
+                style={unstyled ? UNSTYLED_LINE_STYLE : undefined}
               >
                 {row.length === 0 || (row.length === 1 && row[0].content === "")
                   ? // Empty line: insert newline to preserve copy behavior

@@ -226,6 +226,20 @@ describe("Streamdown unstyled", () => {
     expect(token?.className).toContain("text-[var(--sdm-c,inherit)]");
   });
 
+  it("keeps each code line on its own row", () => {
+    const { container } = render(
+      <Streamdown mode="static" unstyled>
+        {"```ts\nconst a = 1;\n\nconsole.log(a);\n```"}
+      </Streamdown>
+    );
+
+    const lines = container.querySelectorAll<HTMLElement>("code > span");
+    expect(lines).toHaveLength(3);
+    for (const line of lines) {
+      expect(getComputedStyle(line).display).toBe("block");
+    }
+  });
+
   it("marks code blocks that show line numbers", () => {
     const { container, rerender } = render(
       <Streamdown mode="static" unstyled>
@@ -284,6 +298,20 @@ describe("Streamdown unstyled", () => {
       '[role="application"]'
     )?.parentElement;
     expect(viewport?.style.overflow).toBe("hidden");
+  });
+
+  it("keeps an image inline with the text around it", () => {
+    const { container } = render(
+      <Streamdown mode="static" unstyled>
+        {"Before ![badge](https://example.com/badge.png) after"}
+      </Streamdown>
+    );
+
+    const wrapper = container.querySelector(
+      '[data-streamdown="image-wrapper"]'
+    ) as HTMLElement;
+    expect(wrapper.closest("p")).toBeTruthy();
+    expect(getComputedStyle(wrapper).display).toBe("inline-block");
   });
 
   it("hides a failed image with the hidden attribute", () => {
