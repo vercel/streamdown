@@ -84,7 +84,7 @@ describe("createCn", () => {
 
   it("should handle conditional classes", () => {
     const cn = createCn("tw");
-    expect(cn("flex", false, "items-center")).toBe("tw:flex tw:items-center");
+    expect(cn(["flex", false], "items-center")).toBe("tw:flex tw:items-center");
   });
 });
 

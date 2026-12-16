@@ -69,7 +69,7 @@ export const CodeBlockBody = memo(
     ...rest
   }: CodeBlockBodyProps) => {
     const cn = useCn();
-    const { isAnimating } = useContext(StreamdownContext);
+    const { isAnimating, unstyled } = useContext(StreamdownContext);
     const maxHeightStyle = resolveMaxHeight(maxHeight);
     const scrollRef = usePinnedScroll(
       isAnimating,
@@ -86,14 +86,16 @@ export const CodeBlockBody = memo(
     // Use CSS custom properties instead of direct inline styles so that
     // dark-mode Tailwind classes can override without !important.
     // This is necessary because !important syntax differs between Tailwind v3 and v4.
+    // Unstyled has no classes to read the custom properties, so there the
+    // colors stay direct inline styles, as in Shiki's own HTML.
     const preStyle = useMemo(() => {
       const style: Record<string, string> = {};
 
       if (result.bg) {
-        style["--sdm-bg"] = result.bg;
+        style[unstyled ? "backgroundColor" : "--sdm-bg"] = result.bg;
       }
       if (result.fg) {
-        style["--sdm-fg"] = result.fg;
+        style[unstyled ? "color" : "--sdm-fg"] = result.fg;
       }
 
       // Parse rootStyle for Shiki dark theme CSS variables (--shiki-dark-bg, etc.)
@@ -102,26 +104,42 @@ export const CodeBlockBody = memo(
       }
 
       return style as CSSProperties;
-    }, [result.bg, result.fg, result.rootStyle]);
+    }, [result.bg, result.fg, result.rootStyle, unstyled]);
+
+    const colorKey = unstyled ? "color" : "--sdm-c";
+    const bgColorKey = unstyled ? "backgroundColor" : "--sdm-tbg";
 
     return (
       <div
         className={cn(
-          className,
-          maxHeightStyle ? "overflow-y-auto" : null,
-          "overflow-x-auto rounded-md border border-border bg-background p-4 text-sm"
+          [
+            maxHeightStyle ? "overflow-y-auto" : null,
+            "overflow-x-auto rounded-md border border-border bg-background p-4 text-sm",
+          ],
+          className
         )}
         data-language={language}
+        data-line-numbers={lineNumbers || undefined}
         data-streamdown="code-block-body"
         ref={scrollRef}
-        style={maxHeightStyle ? { maxHeight: maxHeightStyle } : undefined}
+        style={
+          maxHeightStyle
+            ? // Unstyled has no class for the scrollbar the cap needs.
+              {
+                maxHeight: maxHeightStyle,
+                overflow: unstyled ? "auto" : undefined,
+              }
+            : undefined
+        }
         {...rest}
       >
         <pre
           className={cn(
-            className,
-            "bg-[var(--sdm-bg,inherit)]",
-            "dark:bg-[var(--shiki-dark-bg,var(--sdm-bg,inherit))]"
+            [
+              "bg-[var(--sdm-bg,inherit)]",
+              "dark:bg-[var(--shiki-dark-bg,var(--sdm-bg,inherit))]",
+            ],
+            className
           )}
           style={preStyle}
         >
@@ -157,10 +175,10 @@ export const CodeBlockBody = memo(
                       let hasBg = Boolean(token.bgColor);
 
                       if (token.color) {
-                        tokenStyle["--sdm-c"] = token.color;
+                        tokenStyle[colorKey] = token.color;
                       }
                       if (token.bgColor) {
-                        tokenStyle["--sdm-tbg"] = token.bgColor;
+                        tokenStyle[bgColorKey] = token.bgColor;
                       }
 
                       if (token.htmlStyle) {
@@ -168,9 +186,9 @@ export const CodeBlockBody = memo(
                           token.htmlStyle
                         )) {
                           if (key === "color") {
-                            tokenStyle["--sdm-c"] = value;
+                            tokenStyle[colorKey] = value;
                           } else if (key === "background-color") {
-                            tokenStyle["--sdm-tbg"] = value;
+                            tokenStyle[bgColorKey] = value;
                             hasBg = true;
                           } else {
                             tokenStyle[key] = value;
@@ -180,13 +198,13 @@ export const CodeBlockBody = memo(
 
                       return (
                         <span
-                          className={cn(
+                          className={cn([
                             "text-[var(--sdm-c,inherit)]",
                             "dark:text-[var(--shiki-dark,var(--sdm-c,inherit))]",
                             hasBg && "bg-[var(--sdm-tbg)]",
                             hasBg &&
-                              "dark:bg-[var(--shiki-dark-bg,var(--sdm-tbg))]"
-                          )}
+                              "dark:bg-[var(--shiki-dark-bg,var(--sdm-tbg))]",
+                          ])}
                           // biome-ignore lint/suspicious/noArrayIndexKey: "This is a stable key."
                           key={tokenIndex}
                           style={tokenStyle as CSSProperties}

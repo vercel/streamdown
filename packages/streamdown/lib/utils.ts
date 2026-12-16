@@ -41,7 +41,15 @@ const twMerge = extendTailwindMerge({
 
 export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
 
-export type CnFunction = (...inputs: ClassValue[]) => string;
+/**
+ * The `cn` that components get from `useCn`. The first argument holds
+ * Streamdown's own classes; the second holds classes from outside, such as a
+ * `className` prop or a code fence's `language-*` class.
+ */
+export type CnFunction = (
+  classes: ClassValue,
+  className?: ClassValue
+) => string | undefined;
 
 /**
  * Prepends a prefix to each Tailwind utility class in a class string.
@@ -62,12 +70,21 @@ export const prefixClasses = (prefix: string, classString: string): string => {
 };
 
 /**
- * Creates a prefix-aware `cn` function. When no prefix is provided,
- * returns the standard `cn` with zero overhead.
+ * Creates the `cn` for the `prefix` and `unstyled` props. Without either, it
+ * returns the standard `cn` with zero overhead. `unstyled` drops Streamdown's
+ * own classes and joins the rest without merging, so an element that gets no
+ * class from outside gets no `class` attribute.
  */
-export const createCn = (prefix?: string): CnFunction => {
+export const createCn = (prefix?: string, unstyled = false): CnFunction => {
+  if (unstyled) {
+    return (_classes, className) => {
+      const classes = clsx(className);
+      if (!classes) return undefined;
+      return prefix ? prefixClasses(prefix, classes) : classes;
+    };
+  }
   if (!prefix) return cn;
-  return (...inputs: ClassValue[]) => prefixClasses(prefix, twMerge(clsx(inputs)));
+  return (classes, className) => prefixClasses(prefix, twMerge(clsx(classes, className)));
 };
 
 export const save = (filename: string, content: string | Blob, mimeType: string) => {

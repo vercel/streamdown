@@ -156,11 +156,12 @@ export const ImageComponent = ({
       <img
         alt={alt}
         className={cn(
-          "max-w-full rounded-lg",
-          showFallback && "hidden",
+          ["max-w-full rounded-lg", showFallback && "hidden"],
           className
         )}
         data-streamdown="image"
+        // Hides a failed image without the class too, as with `unstyled`.
+        hidden={showFallback}
         onError={handleError}
         onLoad={handleLoad}
         ref={imgRef}
@@ -185,10 +186,10 @@ export const ImageComponent = ({
       )}
       {showDownload && (
         <button
-          className={cn(
+          className={cn([
             "absolute end-2 bottom-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-border bg-background/90 shadow-sm backdrop-blur-sm transition-all duration-200 hover:bg-background",
-            "opacity-0 group-hover:opacity-100"
-          )}
+            "opacity-0 group-hover:opacity-100",
+          ])}
           onClick={downloadImage}
           title={t.downloadImage}
           type="button"

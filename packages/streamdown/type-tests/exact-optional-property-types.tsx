@@ -19,6 +19,7 @@ interface MessageProps {
   prefix?: string;
   tableMaxHeight?: number | string;
   text: string;
+  unstyled?: boolean;
 }
 
 // Forwarding possibly-`undefined` optional props must type-check.
@@ -43,6 +44,7 @@ export const Message = (props: MessageProps) => (
     remend={{ bold: undefined, handlers: undefined }}
     shikiTheme={undefined}
     tableMaxHeight={props.tableMaxHeight}
+    unstyled={props.unstyled}
   >
     {props.text}
   </Streamdown>
