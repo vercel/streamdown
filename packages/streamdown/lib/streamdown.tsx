@@ -3,12 +3,17 @@
 import { decodeNamedCharacterReference } from "decode-named-character-reference";
 import {
   type AriaAttributes,
+  Children,
   type ComponentProps,
   type ComponentType,
   type CSSProperties,
+  cloneElement,
   createElement,
+  Fragment,
+  isValidElement,
   type JSX,
   memo,
+  type ReactNode,
   useCallback,
   useEffect,
   useId,
@@ -16,7 +21,6 @@ import {
   useMemo,
   useRef,
 } from "react";
-import { harden } from "rehype-harden";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 import remend, { type RemendOptions } from "remend";
@@ -49,6 +53,7 @@ import { PrefixContext } from "./prefix-context";
 import { preprocessCustomTags } from "./preprocess-custom-tags";
 import { preprocessLiteralTagContent } from "./preprocess-literal-tag-content";
 import { rehypeBlockDirection } from "./rehype/block-direction";
+import { rehypeHarden } from "./rehype/harden";
 import { rehypeLiteralTagContent } from "./rehype/literal-tag-content";
 import { rehypeRootDirection } from "./rehype/root-direction";
 import { remarkCodeMeta } from "./remark/code-meta";
@@ -439,7 +444,7 @@ export const defaultRehypePlugins: Record<string, Pluggable> = {
   sanitize: [rehypeSanitize, defaultSanitizeSchema],
   undoubleClobberPrefix: rehypeUndoubleClobberPrefix,
   harden: [
-    harden,
+    rehypeHarden,
     {
       allowedImagePrefixes: ["*"],
       allowedLinkPrefixes: ["*"],
@@ -558,113 +563,123 @@ const sameMarkdownOptions = (prevProps: Options, nextProps: Options): boolean =>
   sameValue(prevProps.disallowedElements, nextProps.disallowedElements) &&
   sameValue(prevProps.remarkRehypeOptions, nextProps.remarkRehypeOptions);
 
-export const Block = memo(
-  // Destructure internal props to prevent them from leaking to the DOM
-  ({
-    content,
-    shouldParseIncompleteMarkdown: _,
-    shouldNormalizeHtmlIndentation,
-    index: __,
-    isIncomplete,
-    dir,
-    animatePlugin: animatePluginProp,
-    ...props
-  }: BlockProps) => {
-    // After rehype paints, commit the char count and pending animation timings
-    // so the next render preserves their schedule. Commit lives outside the render
-    // body so StrictMode double-invoke cannot wipe and re-seed prevContentLength
-    // (#570 secondary). The plugin seeds prevContentLength from its own
-    // committedCharCount at the start of every rehype run.
-    //
-    // Span teardown on settle (#570 primary) is handled by stamping
-    // data-sd-animated on ancestors in the plugin and comparing that prop in
-    // sameClassAndNode — no Markdown remount key needed.
-    useLayoutEffect(() => {
-      animatePluginProp?.commit();
-    });
+const blockOptions = ({
+  content,
+  dir,
+  rehypePlugins,
+  shouldNormalizeHtmlIndentation,
+  shouldParseIncompleteMarkdown: _parse,
+  index: _index,
+  isIncomplete: _incomplete,
+  animatePlugin: _animate,
+  ...props
+}: BlockProps): Options => ({
+  ...props,
+  children:
+    typeof content === "string" && shouldNormalizeHtmlIndentation
+      ? normalizeHtmlIndentation(content)
+      : content,
+  // Apply direction without adding a wrapper that would break direct-child styles.
+  rehypePlugins: dir
+    ? [...(rehypePlugins ?? []), [rehypeRootDirection, { dir }] as Pluggable]
+    : rehypePlugins,
+});
 
-    // Note: remend is already applied to the entire markdown before parsing into blocks
-    // in the Streamdown component, so we don't need to apply it again here
-    const normalizedContent =
-      typeof content === "string" && shouldNormalizeHtmlIndentation
-        ? normalizeHtmlIndentation(content)
-        : content;
+const sameBlockProps = (prev: BlockProps, next: BlockProps) =>
+  prev.content === next.content &&
+  prev.shouldNormalizeHtmlIndentation === next.shouldNormalizeHtmlIndentation &&
+  prev.index === next.index &&
+  prev.isIncomplete === next.isIncomplete &&
+  prev.dir === next.dir &&
+  sameComponents(prev.components, next.components) &&
+  prev.rehypePlugins === next.rehypePlugins &&
+  prev.remarkPlugins === next.remarkPlugins &&
+  sameMarkdownOptions(prev, next) &&
+  // Settled blocks must drop their data-sd-animate spans (#570).
+  !!prev.animatePlugin === !!next.animatePlugin;
 
-    // Apply `dir` to the rendered top-level elements rather than wrapping the
-    // block in an extra element, so the root's direct-child selectors
-    // (spacing, first/last-child, caret) keep matching the real block elements.
-    const { rehypePlugins: userRehypePlugins } = props;
-    const rehypePlugins = useMemo<Options["rehypePlugins"]>(
-      () =>
-        dir
-          ? [
-              ...(userRehypePlugins ?? []),
-              [rehypeRootDirection, { dir }] as Pluggable,
-            ]
-          : userRehypePlugins,
-      [userRehypePlugins, dir]
-    );
+export const Block = memo((props: BlockProps) => {
+  // After rehype paints, commit the char count and pending animation timings
+  // so the next render preserves their schedule. Commit lives outside the render
+  // body so StrictMode double-invoke cannot wipe and re-seed prevContentLength
+  // (#570 secondary). The plugin seeds prevContentLength from its own
+  // committedCharCount at the start of every rehype run.
+  //
+  // Span teardown on settle (#570 primary) is handled by stamping
+  // data-sd-animated on ancestors in the plugin and comparing that prop in
+  // sameClassAndNode — no Markdown remount key needed.
+  useLayoutEffect(() => {
+    props.animatePlugin?.commit();
+  });
 
-    return (
-      <BlockIncompleteContext.Provider value={isIncomplete}>
-        <Markdown {...props} rehypePlugins={rehypePlugins}>
-          {normalizedContent}
-        </Markdown>
-      </BlockIncompleteContext.Provider>
-    );
-  },
-  (prevProps, nextProps) => {
-    // Deep comparison for better memoization
-    if (prevProps.content !== nextProps.content) {
-      return false;
-    }
-    if (
-      prevProps.shouldNormalizeHtmlIndentation !==
-      nextProps.shouldNormalizeHtmlIndentation
-    ) {
-      return false;
-    }
-    if (prevProps.index !== nextProps.index) {
-      return false;
-    }
-
-    if (prevProps.isIncomplete !== nextProps.isIncomplete) {
-      return false;
-    }
-
-    if (prevProps.dir !== nextProps.dir) {
-      return false;
-    }
-
-    if (!sameComponents(prevProps.components, nextProps.components)) {
-      return false;
-    }
-
-    // Check if rehypePlugins changed (reference comparison)
-    if (prevProps.rehypePlugins !== nextProps.rehypePlugins) {
-      return false;
-    }
-
-    // Check if remarkPlugins changed (reference comparison)
-    if (prevProps.remarkPlugins !== nextProps.remarkPlugins) {
-      return false;
-    }
-
-    if (!sameMarkdownOptions(prevProps, nextProps)) {
-      return false;
-    }
-
-    // Animate plugin presence toggles with isAnimating — must re-render so
-    // settled blocks drop their data-sd-animate spans (#570).
-    if (!!prevProps.animatePlugin !== !!nextProps.animatePlugin) {
-      return false;
-    }
-
-    return true;
-  }
-);
+  return (
+    <BlockIncompleteContext.Provider value={props.isIncomplete}>
+      <Markdown {...blockOptions(props)} />
+    </BlockIncompleteContext.Provider>
+  );
+}, sameBlockProps);
 
 Block.displayName = "Block";
+
+interface RenderedBlock {
+  elements: ReactNode[];
+  end: number;
+  props: BlockProps;
+  start: number;
+}
+
+// Keys from the JSX runtime are local to one Markdown tree. A late reference
+// can join many trees, so key the rendered elements across the whole message.
+// Inter-block whitespace still renders but does not consume a key.
+const renderBlock = (props: BlockProps, start: number): RenderedBlock => {
+  const root = Markdown(blockOptions(props));
+  let end = start;
+  const elements: ReactNode[] = [];
+  Children.forEach(
+    isValidElement<{ children?: ReactNode }>(root) && root.type === Fragment
+      ? root.props.children
+      : root,
+    (child) => {
+      if (!isValidElement(child)) {
+        elements.push(child);
+        return;
+      }
+      // Keep local keys such as pre-0 and pre-1 from resetting a node inside its provider.
+      const key = end++;
+      elements.push(
+        <BlockIncompleteContext.Provider key={key} value={props.isIncomplete}>
+          {cloneElement(child, { key: null })}
+        </BlockIncompleteContext.Provider>
+      );
+    }
+  );
+  return { props, elements, start, end };
+};
+
+// Reuse completed source blocks. Publish the cache only after React commits
+// so an interrupted render cannot advance the animation timeline.
+const RenderedBlocks = ({ blocks }: { blocks: BlockProps[] }) => {
+  const committed = useRef<RenderedBlock[]>([]);
+  let start = 0;
+  const current = blocks.map((props, index) => {
+    const previous = committed.current[index];
+    const block =
+      previous?.start === start && sameBlockProps(previous.props, props)
+        ? previous
+        : renderBlock(props, start);
+    start = block.end;
+    return block;
+  });
+  useLayoutEffect(() => {
+    for (const [index, block] of current.entries()) {
+      if (block !== committed.current[index]) {
+        block.props.animatePlugin?.commit();
+      }
+    }
+    committed.current = current;
+  });
+  return current.flatMap((block) => block.elements);
+};
 
 // TypeScript accepts any `data-*` or `aria-*` prop on a component, so these
 // have to be picked out of the rest props to reach the DOM.
@@ -786,6 +801,17 @@ const useStreamdown = (
     [allowedTags]
   );
 
+  // @streamdown/cjk ends bare URLs at CJK punctuation, so repair must too.
+  // Memoized so repairStream keeps its state while the props are unchanged.
+  const hasCjk = Boolean(plugins?.cjk);
+  const effectiveRemendOptions = useMemo(
+    () =>
+      hasCjk && remendOptions?.cjkAutolinkBoundary === undefined
+        ? { ...remendOptions, cjkAutolinkBoundary: true }
+        : remendOptions,
+    [hasCjk, remendOptions]
+  );
+
   // Apply remend to fix incomplete markdown BEFORE parsing into blocks
   // This prevents partial list items from being interpreted as setext headings
   // Tail-bounded repair state for this message. It is checked against each
@@ -807,11 +833,11 @@ const useStreamdown = (
         streamRepairRef.current = repairStream(
           streamRepairRef.current,
           children,
-          remendOptions
+          effectiveRemendOptions
         );
         result = streamRepairRef.current.repaired;
       } else {
-        result = remend(children, remendOptions);
+        result = remend(children, effectiveRemendOptions);
       }
     }
 
@@ -835,7 +861,7 @@ const useStreamdown = (
     children,
     mode,
     shouldParseIncompleteMarkdown,
-    remendOptions,
+    effectiveRemendOptions,
     allowedTagNames,
     literalTagContent,
     parseMarkdownIntoBlocksFn,
@@ -1319,6 +1345,25 @@ const useStreamdown = (
     );
   }
 
+  const getBlockProps = (block: string, index: number): BlockProps => {
+    const isLastBlock = index === blocksToRender.length - 1;
+    const isIncomplete =
+      isAnimating && isLastBlock && hasIncompleteCodeFence(block);
+    const { blockAnimatePlugin, blockRehypePlugins } = getBlockPlugins(index);
+    return {
+      animatePlugin: blockAnimatePlugin,
+      components: mergedComponents,
+      content: block,
+      dir: blockDirections?.[index],
+      index,
+      isIncomplete,
+      rehypePlugins: blockRehypePlugins,
+      remarkPlugins: mergedRemarkPlugins,
+      shouldNormalizeHtmlIndentation,
+      shouldParseIncompleteMarkdown,
+      ...props,
+    };
+  };
   // Streaming mode: parse into blocks with memoization and incomplete markdown handling
   return (
     <TranslationsContext.Provider value={translationsValue}>
@@ -1343,33 +1388,17 @@ const useStreamdown = (
                 {blocksToRender.length === 0 && caret && isAnimating && (
                   <span />
                 )}
-                {blocksToRender.map((block, index) => {
-                  const isLastBlock = index === blocksToRender.length - 1;
-                  const isIncomplete =
-                    isAnimating && isLastBlock && hasIncompleteCodeFence(block);
-                  const { blockAnimatePlugin, blockRehypePlugins } =
-                    getBlockPlugins(index);
-                  return (
+                {BlockComponent === Block &&
+                parseMarkdownIntoBlocksFn === parseMarkdownIntoBlocks ? (
+                  <RenderedBlocks blocks={blocksToRender.map(getBlockProps)} />
+                ) : (
+                  blocksToRender.map((block, index) => (
                     <BlockComponent
-                      animatePlugin={blockAnimatePlugin}
-                      components={mergedComponents}
-                      content={block}
-                      dir={blockDirections?.[index]}
-                      index={index}
-                      isIncomplete={isIncomplete}
+                      {...getBlockProps(block, index)}
                       key={blockKeys[index]}
-                      rehypePlugins={blockRehypePlugins}
-                      remarkPlugins={mergedRemarkPlugins}
-                      shouldNormalizeHtmlIndentation={
-                        shouldNormalizeHtmlIndentation
-                      }
-                      shouldParseIncompleteMarkdown={
-                        shouldParseIncompleteMarkdown
-                      }
-                      {...props}
                     />
-                  );
-                })}
+                  ))
+                )}
               </div>
             </PrefixContext.Provider>
           </IconProvider>

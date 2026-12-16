@@ -159,14 +159,15 @@ const isProseAt = (
   scan: TextScan,
   i: number,
   openMath: number,
-  inlineMath: boolean
+  inlineMath: boolean,
+  cjkAutolinkBoundary: boolean
 ): boolean =>
   (scan.regions[i] === REGION.PROSE ||
     scan.regions[i] === REGION.CODE_SPAN_OPEN) &&
   !(i < openMath && inMathAt(scan, i, inlineMath)) &&
   !inLinkUrlAt(scan, i) &&
   !inHtmlTagAt(scan, i) &&
-  !inAutolinkAt(scan, i);
+  !inAutolinkAt(scan, i, cjkAutolinkBoundary);
 
 interface LinkLabel {
   end: number;
@@ -179,7 +180,8 @@ const findLinkLabels = (
   scan: TextScan,
   from: number,
   openMath: number,
-  inlineMath: boolean
+  inlineMath: boolean,
+  cjkAutolinkBoundary: boolean
 ): LinkLabel[] => {
   const { text } = scan;
   const labels: LinkLabel[] = [];
@@ -190,7 +192,7 @@ const findLinkLabels = (
     if (
       (char !== "[" && char !== "]") ||
       isEscaped(text, i) ||
-      !isProseAt(scan, i, openMath, inlineMath)
+      !isProseAt(scan, i, openMath, inlineMath, cjkAutolinkBoundary)
     ) {
       continue;
     }
@@ -252,18 +254,24 @@ const scopeAt = (
 const collectDelimiterRuns = (
   scan: TextScan,
   from: number,
-  inlineMath: boolean
+  inlineMath: boolean,
+  cjkAutolinkBoundary: boolean
 ): DelimiterRun[] => {
   const { text } = scan;
   const runs: DelimiterRun[] = [];
   const openMath = findOpenInlineMath(scan, inlineMath);
-  const labels = findLinkLabels(scan, from, openMath, inlineMath).sort(
-    (a, b) => a.start - b.start || b.end - a.end
-  );
+  const labels = findLinkLabels(
+    scan,
+    from,
+    openMath,
+    inlineMath,
+    cjkAutolinkBoundary
+  ).sort((a, b) => a.start - b.start || b.end - a.end);
   const scope = { at: 0 };
   const activeLabels: LinkLabel[] = [];
   const isRunMarker = (i: number, marker: string): boolean =>
-    text[i] === marker && isProseAt(scan, i, openMath, inlineMath);
+    text[i] === marker &&
+    isProseAt(scan, i, openMath, inlineMath, cjkAutolinkBoundary);
 
   for (let i = from; i < text.length; i += 1) {
     const marker = text[i];
@@ -500,19 +508,29 @@ const matchRuns = (runs: DelimiterRun[]): DelimiterMatch => {
  * Matches the delimiter runs of the text's last inline block as micromark
  * does, per CommonMark and GFM strikethrough
  */
-/** Matches the runs of the text's last block, where `inlineMath` decides if a lone `$` opens math */
+/**
+ * Matches the runs of the text's last block, where `inlineMath` decides if a
+ * lone `$` opens math and `cjkAutolinkBoundary` if CJK punctuation ends a URL
+ */
 export const matchDelimiterRuns = (
   text: string,
-  inlineMath: boolean
+  inlineMath: boolean,
+  cjkAutolinkBoundary = false
 ): DelimiterMatch => {
   const scan = getScan(text);
   return matchRuns(
-    collectDelimiterRuns(scan, findInlineBlockStart(scan), inlineMath)
+    collectDelimiterRuns(
+      scan,
+      findInlineBlockStart(scan),
+      inlineMath,
+      cjkAutolinkBoundary
+    )
   );
 };
 
 /** The authored text's runs, reused to match each candidate heal */
 export interface HealBase {
+  cjkAutolinkBoundary: boolean;
   inlineMath: boolean;
   insertAt: number;
   runs: readonly DelimiterRun[];
@@ -524,14 +542,16 @@ export interface HealBase {
 export const prepareHeal = (
   text: string,
   insertAt: number,
-  inlineMath: boolean
+  inlineMath: boolean,
+  cjkAutolinkBoundary = false
 ): HealBase => {
   const scan = getScan(text);
   const from = findInlineBlockStart(scan);
   return {
+    cjkAutolinkBoundary,
     inlineMath,
     insertAt,
-    runs: collectDelimiterRuns(scan, from, inlineMath),
+    runs: collectDelimiterRuns(scan, from, inlineMath, cjkAutolinkBoundary),
     // Past a trailing blank line the closers would start a block of their
     // own, and inside a tag, math or a fence their markers aren't collected
     slow:
@@ -553,7 +573,11 @@ export const matchHealed = (
   closers: string
 ): DelimiterMatch => {
   if (base.slow) {
-    return matchDelimiterRuns(insertClosers(base, closers), base.inlineMath);
+    return matchDelimiterRuns(
+      insertClosers(base, closers),
+      base.inlineMath,
+      base.cjkAutolinkBoundary
+    );
   }
   const { insertAt, text } = base;
   const runs = base.runs.map((run) => ({

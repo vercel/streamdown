@@ -144,6 +144,16 @@ describe("animate plugin", () => {
       expect(result).toContain(">架<");
     });
 
+    it("keeps combining marks with CJK characters next to Latin text", async () => {
+      const html = await processHtml("<p>か\u3099React葛\u{E0100}字</p>");
+      expect(animatedTexts(html)).toEqual([
+        "か\u3099",
+        "React",
+        "葛\u{E0100}",
+        "字",
+      ]);
+    });
+
     it("animates newly appended CJK characters on every commit", async () => {
       const plugin = createAnimatePlugin();
       let prev = 0;
@@ -160,6 +170,43 @@ describe("animate plugin", () => {
   });
 
   describe("char splitting", () => {
+    it("uses one animation slot per grapheme and preserves trailing spaces", async () => {
+      const plugin = createAnimatePlugin({ sep: "char", stagger: 20 });
+      const text = "👩🏽‍💻 🇸🇬e\u0301!";
+      const html = await processHtml(`<p>${text}</p>`, plugin);
+      expect(
+        Array.from(html.matchAll(SPAN_TEXT_RE), ([, part]) => part)
+      ).toEqual(["👩🏽‍💻 ", "🇸🇬", "e\u0301", "!"]);
+      expect(delaysOf(html)).toEqual([20, 40, 60]);
+      expect(plugin.getLastRenderCharCount()).toBe(text.length);
+    });
+
+    it("keeps both edges of a long plain run attached to adjacent marks", async () => {
+      const plugin = createAnimatePlugin({ sep: "char" });
+      // U+0600 prepends to the next character, U+0301 extends the previous one.
+      const html = await processHtml("<p>\u0600A12345678e\u0301!</p>", plugin);
+      expect(
+        Array.from(html.matchAll(SPAN_TEXT_RE), ([, part]) => part)
+      ).toEqual(["\u0600A", ..."12345678", "e\u0301", "!"]);
+    });
+
+    it("does not replay a settled character when a later chunk extends it", async () => {
+      const timeline = createAnimateTimeline({ now: () => 0 });
+      const plugin = createAnimatePlugin({ sep: "char", timeline });
+      timeline.beginPass(0);
+      await processHtml("<p>👩</p>", plugin);
+      plugin.commit();
+      timeline.commitPass();
+
+      timeline.beginPass(500);
+      const html = await processHtml("<p>👩🏽‍💻!</p>", plugin);
+      const spans = [...html.matchAll(SPAN_TEXT_RE)];
+      expect(spans.map(([, part]) => part)).toEqual(["👩🏽‍💻", "!"]);
+      expect(spans[0]?.[0]).toMatch(ZERO_DURATION_RE);
+      expect(spans[1]?.[0]).not.toMatch(ZERO_DURATION_RE);
+      expect(timeline.mark()).toBe(540);
+    });
+
     it("should wrap each character in a span", async () => {
       const plugin = createAnimatePlugin({ sep: "char" });
       const result = await processHtml("<p>Hi there</p>", plugin);

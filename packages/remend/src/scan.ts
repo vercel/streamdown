@@ -1,3 +1,5 @@
+import { resolveLinkClose } from "./link-destination";
+
 // Single-pass classification of a text into code and prose regions.
 //
 // Healing runs on every streaming token, and every handler needs to know
@@ -67,6 +69,8 @@ export interface OpenSpan {
 
 export interface TextScan {
   autolinkMask: Uint8Array | null;
+  /** The autolink mask when URLs also end at CJK punctuation */
+  autolinkMaskCjk: Uint8Array | null;
   htmlTagMask: Uint8Array | null;
   linkUrlMask: Uint8Array | null;
   /** Lazily computed; stays null until first needed */
@@ -421,6 +425,7 @@ const scanText = (text: string): TextScan => {
     linkUrlMask: null,
     htmlTagMask: null,
     autolinkMask: null,
+    autolinkMaskCjk: null,
   };
 };
 
@@ -640,10 +645,11 @@ export const inMathAt = (
   return mask[position] === 1;
 };
 
-// Marks the URL positions of one line: those between a "](" opener and the
-// next ")" on the line. Two sub-passes: backward to know whether a ")" still
-// follows a position, forward to know whether the nearest paren boundary
-// before a position is a "](" opener.
+// Marks the URL positions of one line: those after a "](" opener, through the
+// ")" that closes the link. The close comes from resolveLinkClose, so the mask
+// ends each destination exactly where the link handler does, balanced and
+// escaped parentheses included. A link that doesn't close on this line paints
+// nothing, as before.
 const paintLinkUrlLine = (
   scan: TextScan,
   lineStart: number,
@@ -651,29 +657,39 @@ const paintLinkUrlLine = (
   mask: Uint8Array
 ): void => {
   const { text, regions } = scan;
-  // closerFollows[i - lineStart]: a ")" exists at or after i on this line
-  const closerFollows = new Uint8Array(lineEnd - lineStart);
-  let seenCloser = 0;
+  // nextCloser[i - lineStart]: the first ")" at or after i on this line, or -1.
+  // It answers resolveLinkClose's fallback without rescanning the line for
+  // every opener.
+  const nextCloser = new Int32Array(lineEnd - lineStart + 1);
+  nextCloser[lineEnd - lineStart] = -1;
   for (let i = lineEnd - 1; i >= lineStart; i -= 1) {
-    if (text[i] === ")" && regions[i] === REGION.PROSE) {
-      seenCloser = 1;
-    }
-    closerFollows[i - lineStart] = seenCloser;
+    nextCloser[i - lineStart] =
+      text[i] === ")" ? i : nextCloser[i - lineStart + 1];
   }
 
-  let inUrl = false;
-  for (let i = lineStart; i < lineEnd; i += 1) {
-    if (inUrl && closerFollows[i - lineStart] === 1) {
-      mask[i] = 1;
-    }
-    if (regions[i] !== REGION.PROSE) {
+  let i = lineStart;
+  while (i < lineEnd) {
+    const isOpener =
+      text[i] === "(" &&
+      i > 0 &&
+      text[i - 1] === "]" &&
+      regions[i] === REGION.PROSE;
+    if (!isOpener) {
+      i += 1;
       continue;
     }
-    if (text[i] === ")") {
-      inUrl = false;
-    } else if (text[i] === "(") {
-      inUrl = i > 0 && text[i - 1] === "]";
+    const open = i;
+    const close = resolveLinkClose(
+      text,
+      open,
+      () => nextCloser[open + 1 - lineStart]
+    );
+    if (close === -1 || close >= lineEnd) {
+      i += 1;
+      continue;
     }
+    mask.fill(1, open + 1, close + 1);
+    i = close + 1;
   }
 };
 
@@ -772,11 +788,17 @@ export const inHtmlTagAt = (scan: TextScan, position: number): boolean => {
 //
 // Like micromark, characters are tested as UTF-16 code units, so an emoji
 // counts as neither whitespace nor punctuation.
+//
+// With the CJK boundary on, the URL also ends at the CJK punctuation
+// @streamdown/cjk splits links at, so the ** in **https://example.com/**、
+// closes there too. Without that plugin GFM links past it, so it's opt-in.
 const AUTOLINK_START_PATTERN = /https?:\/\/|www\./gi;
 const AUTOLINK_HINT_PATTERN = /:\/\/|www\./i;
 // The first character that ends a URL: none of these are surrogates, so a
 // search over the whole text agrees with a test per code unit
 const AUTOLINK_END_PATTERN = /[\s<]|\][([]/g;
+const AUTOLINK_END_CJK_PATTERN =
+  /[\s<。．，、？！：；（）【】「」『』〈〉《》]|\][([]/g;
 const AUTOLINK_TRAIL = "!\"')*,.:;?_~]";
 const WWW_PREVIOUS = " \t\n\r(*_[]~";
 const whitespaceOrPunctuationPattern = /[\s\p{P}\p{S}]/u;
@@ -862,7 +884,8 @@ interface AutolinkRun {
 const measureAutolink = (
   text: string,
   domainStart: number,
-  run: AutolinkRun
+  run: AutolinkRun,
+  endPattern: RegExp
 ): { end: number; skipTo: number } => {
   let domainEnd = domainStart;
   while (domainEnd < text.length && isDomainChar(text[domainEnd])) {
@@ -871,8 +894,8 @@ const measureAutolink = (
   // Rejected domains can leave more candidates in the same URL run. Reuse
   // both its boundary and trimmed endpoint instead of rescanning the suffix.
   if (domainEnd > run.end) {
-    AUTOLINK_END_PATTERN.lastIndex = domainEnd;
-    run.end = AUTOLINK_END_PATTERN.exec(text)?.index ?? text.length;
+    endPattern.lastIndex = domainEnd;
+    run.end = endPattern.exec(text)?.index ?? text.length;
     run.trimmedEnd = trimAutolinkTrail(text, domainStart, run.end);
   }
   const end = Math.max(domainStart, run.trimmedEnd);
@@ -890,10 +913,16 @@ const measureAutolink = (
   return { end, skipTo: end };
 };
 
-const buildAutolinkMask = (scan: TextScan): Uint8Array => {
+const buildAutolinkMask = (
+  scan: TextScan,
+  cjkBoundary: boolean
+): Uint8Array => {
   const { text, regions } = scan;
   const mask = new Uint8Array(text.length);
   const pattern = AUTOLINK_START_PATTERN;
+  const endPattern = cjkBoundary
+    ? AUTOLINK_END_CJK_PATTERN
+    : AUTOLINK_END_PATTERN;
   const run: AutolinkRun = { end: -1, trimmedEnd: -1 };
   pattern.lastIndex = 0;
 
@@ -911,7 +940,12 @@ const buildAutolinkMask = (scan: TextScan): Uint8Array => {
       !inLinkUrlAt(scan, start)
     ) {
       const domainStart = prefix.length === 4 ? start : start + prefix.length;
-      const { end, skipTo } = measureAutolink(text, domainStart, run);
+      const { end, skipTo } = measureAutolink(
+        text,
+        domainStart,
+        run,
+        endPattern
+      );
       if (end !== -1) {
         mask.fill(1, start, end);
       }
@@ -924,14 +958,22 @@ const buildAutolinkMask = (scan: TextScan): Uint8Array => {
   return mask;
 };
 
-export const inAutolinkAt = (scan: TextScan, position: number): boolean => {
+/** Whether position is in a bare URL, where `cjkBoundary` decides if CJK punctuation ends it */
+export const inAutolinkAt = (
+  scan: TextScan,
+  position: number,
+  cjkBoundary = false
+): boolean => {
   if (position < 0 || position >= scan.text.length) {
     return false;
   }
-  if (scan.autolinkMask === null) {
-    scan.autolinkMask = AUTOLINK_HINT_PATTERN.test(scan.text)
-      ? buildAutolinkMask(scan)
+  const key = cjkBoundary ? "autolinkMaskCjk" : "autolinkMask";
+  let mask = scan[key];
+  if (mask === null) {
+    mask = AUTOLINK_HINT_PATTERN.test(scan.text)
+      ? buildAutolinkMask(scan, cjkBoundary)
       : EMPTY_MASK;
+    scan[key] = mask;
   }
-  return scan.autolinkMask[position] === 1;
+  return mask[position] === 1;
 };

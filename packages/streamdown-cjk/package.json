@@ -1,6 +1,6 @@
 {
   "name": "@streamdown/cjk",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "CJK text handling plugin for Streamdown",
   "repository": {
     "type": "git",
