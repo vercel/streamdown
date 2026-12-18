@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { UrlPolicy } from "./mermaid/harden";
 import type { MermaidConfig, ThemeInput } from "./plugin-types";
 import type { CSVSeparator } from "./table/utils";
 
@@ -86,6 +87,12 @@ export interface StreamdownContextType {
   shikiTheme: [ThemeInput, ThemeInput];
   /** Max height for tables. @default 300 */
   tableMaxHeight: number | string;
+  /**
+   * URL restrictions from `rehypePlugins` (`rehype-harden`) and `urlTransform`,
+   * which diagrams rendered by plugins must follow as well. `undefined` when
+   * nothing restricts URLs.
+   */
+  urlPolicy?: UrlPolicy | undefined;
 }
 
 export const defaultShikiTheme: [ThemeInput, ThemeInput] = [
@@ -108,6 +115,7 @@ const defaultStreamdownContext: StreamdownContextType = {
   linkSafety: defaultLinkSafetyConfig,
   portal: undefined,
   tableMaxHeight: 300,
+  urlPolicy: undefined,
 };
 
 export const StreamdownContext = createContext<StreamdownContextType>(

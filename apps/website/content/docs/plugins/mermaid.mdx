@@ -470,6 +470,10 @@ const ErrorWithLogging = ({
 };
 ```
 
+## URL Restrictions
+
+Images and links inside a diagram follow the same `rehype-harden` settings and `urlTransform` as the rest of your Markdown, so a diagram cannot load an image or link to a site that your Markdown could not. See [Mermaid Diagrams](/docs/security#mermaid-diagrams) in the security guide.
+
 ## Interactive Controls
 
 Each Mermaid diagram includes interactive controls:

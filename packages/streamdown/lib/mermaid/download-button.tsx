@@ -7,6 +7,7 @@ import { useCn } from "../prefix-context";
 import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
 import { save } from "../utils";
+import { renderMermaidSvg } from "./render";
 import { serializeSvgForDownload, svgToPngBlob } from "./utils";
 
 interface MermaidDownloadDropdownProps {
@@ -29,7 +30,7 @@ export const MermaidDownloadDropdown = ({
   const cn = useCn();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const { isAnimating, controls } = useContext(StreamdownContext);
+  const { isAnimating, controls, urlPolicy } = useContext(StreamdownContext);
   const icons = useIcons();
   const mermaidPlugin = useMermaidPlugin();
   const t = useTranslations();
@@ -52,16 +53,12 @@ export const MermaidDownloadDropdown = ({
         return;
       }
 
-      const mermaid = mermaidPlugin.getMermaid(config);
-
-      // Use a stable ID based on chart content hash and timestamp to ensure uniqueness
-      const chartHash = chart.split("").reduce((acc, char) => {
-        // biome-ignore lint/suspicious/noBitwiseOperators: "Required for Mermaid"
-        return ((acc << 5) - acc + char.charCodeAt(0)) | 0;
-      }, 0);
-      const uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-      const { svg } = await mermaid.render(uniqueId, chart);
+      const svg = await renderMermaidSvg({
+        plugin: mermaidPlugin,
+        chart,
+        config,
+        urlPolicy,
+      });
       // For SVG and PNG, we need to extract the rendered SVG
 
       if (!svg) {
