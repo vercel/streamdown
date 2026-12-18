@@ -470,6 +470,10 @@ const ErrorWithLogging = ({
 };
 ```
 
+## URL Restrictions
+
+When a `rehype-harden` entry in `rehypePlugins` restricts URLs, images and links inside a diagram follow it too, and HTML labels are turned off. Set `mermaid={{ unsecureRawMermaidRender: true }}` to opt out. See [Mermaid Diagrams](/docs/security#mermaid-diagrams) in the security guide.
+
 ## Interactive Controls
 
 Each Mermaid diagram includes interactive controls:
