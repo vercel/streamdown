@@ -47,20 +47,6 @@ const UNSAFE_REWRITE_REGEX = /["\n]/;
 const IMG_ENTRY_REGEX =
   /(^|[\s,])(["']?)img\2\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,#"'][^,\n#]*?))(?=[^\S\n]*(?:,|\n|#|$))/g;
 
-/** Index of the `}` that closes shape metadata, mirroring Mermaid's lexer. */
-const findShapeMetadataEnd = (source: string, from: number): number => {
-  let inString = false;
-  for (let index = from; index < source.length; index += 1) {
-    const character = source[index];
-    if (character === '"') {
-      inString = !inString;
-    } else if (character === "}" && !inString) {
-      return index;
-    }
-  }
-  return -1;
-};
-
 /**
  * Return the metadata with every `img` URL checked (and rewritten as the
  * policy would rewrite it), or `null` when the block has to be dropped.
@@ -104,29 +90,60 @@ const sanitizeShapeMetadata = (
   return blocked || entries !== occurrences ? null : sanitized;
 };
 
+const findLastMetadataEnds = (source: string): [number, number] => {
+  // Like Mermaid's lexer, only double quotes protect a closing brace.
+  // A closing brace can end an opener only if both have the same absolute
+  // double-quote parity. Find the last brace of each parity once so an
+  // unfinished opener can be skipped without rescanning the remaining source.
+  const lastEnd: [number, number] = [-1, -1];
+  let parity = 0;
+  for (let index = 0; index < source.length; index += 1) {
+    if (source[index] === '"') {
+      parity = 1 - parity;
+    } else if (source[index] === "}") {
+      lastEnd[parity] = index;
+    }
+  }
+
+  return lastEnd;
+};
+
 const sanitizeShapeData = (source: string, resolver: UrlResolver): string => {
+  const lastEnd = findLastMetadataEnds(source);
   let result = "";
   let cursor = 0;
-  let start = source.indexOf(SHAPE_METADATA_START);
-  while (start !== -1) {
-    const bodyStart = start + SHAPE_METADATA_START.length;
-    const end = findShapeMetadataEnd(source, bodyStart);
-    if (end === -1) {
-      // Unfinished (still streaming): Mermaid cannot parse it either, but a
-      // later block must not hide behind it
-      start = source.indexOf(SHAPE_METADATA_START, bodyStart);
+  let start = -1;
+  let startParity = 0;
+  let parity = 0;
+  for (let index = 0; index < source.length; index += 1) {
+    const character = source[index];
+    if (character === '"') {
+      parity = 1 - parity;
+    }
+    if (start === -1) {
+      if (
+        character === "@" &&
+        source[index + 1] === "{" &&
+        lastEnd[parity] > index
+      ) {
+        start = index;
+        startParity = parity;
+      }
       continue;
     }
-    const metadata = source.slice(bodyStart, end);
+    if (character !== "}" || parity !== startParity) {
+      continue;
+    }
+    const metadata = source.slice(start + SHAPE_METADATA_START.length, index);
     const sanitized = sanitizeShapeMetadata(metadata, resolver);
     if (sanitized !== metadata) {
       // A dropped block leaves a plain node
       result += source.slice(cursor, start);
       result +=
         sanitized === null ? "" : `${SHAPE_METADATA_START}${sanitized}}`;
-      cursor = end + 1;
+      cursor = index + 1;
     }
-    start = source.indexOf(SHAPE_METADATA_START, end + 1);
+    start = -1;
   }
   return result + source.slice(cursor);
 };

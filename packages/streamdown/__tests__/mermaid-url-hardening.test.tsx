@@ -103,6 +103,45 @@ describe("sanitizeMermaidSource", () => {
     expect(clean(`A@{ img: "${SECRET}"\nB@{ img: "${SECRET}" }`)).toBe("A");
   });
 
+  it("recovers a later image block after an unmatched quote", () => {
+    const prefix = 'A@{ label: "unfinished\nB';
+    expect(clean(`${prefix}@{ img: "${SECRET}" }`)).toBe(prefix);
+    expect(clean(`${prefix}@{ img: "${CDN_IMAGE}" }`)).toBe(
+      `${prefix}@{ img: "${CDN_IMAGE}" }`
+    );
+  });
+
+  it("ignores braces inside quoted metadata and quotes before openers", () => {
+    expect(clean(`"label" A@{ label: "}", img: "${SECRET}" }`)).toBe(
+      '"label" A'
+    );
+    expect(clean(`" A@{ img: "${SECRET}" } B@{ shape: rect }`)).toBe(
+      '" A B@{ shape: rect }'
+    );
+  });
+
+  it.each([
+    4000, 16_000, 64_000,
+  ])("handles %i unfinished metadata openers without suffix rescans", (count) => {
+    // A generous absolute budget avoids timing-ratio noise on fast runs.
+    // The old full-suffix retry takes seconds at the larger sizes.
+    for (const opener of ["@{", '@{ "']) {
+      const source = `flowchart LR\n${opener.repeat(count)}`;
+      const start = performance.now();
+      const sanitized = clean(source);
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(sanitized).toBe(source);
+    }
+  });
+
+  it("handles nested unterminated tags without reparsing them", () => {
+    const source = `flowchart LR\nA["${"<img ".repeat(64_000)}"]`;
+    const start = performance.now();
+    const sanitized = clean(source);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(sanitized).toBe(source);
+  });
+
   it("drops config and style statements that could request a URL", () => {
     expect(
       clean(
