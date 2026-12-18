@@ -23,6 +23,7 @@ export const ImageComponent = ({
   className,
   src,
   alt,
+  dir,
   onLoad: onLoadProp,
   onError: onErrorProp,
   showControls = true,
@@ -133,6 +134,7 @@ export const ImageComponent = ({
         className={cn("group relative my-4 inline-block")}
         data-incomplete="true"
         data-streamdown="image-wrapper"
+        dir={dir}
       >
         <div
           className={cn("h-24 w-48 animate-pulse rounded-lg bg-muted")}
@@ -146,6 +148,7 @@ export const ImageComponent = ({
     <div
       className={cn("group relative my-4 inline-block")}
       data-streamdown="image-wrapper"
+      dir={dir}
     >
       {/** biome-ignore lint/performance/noImgElement: "streamdown is framework-agnostic" */}
       {/** biome-ignore lint/correctness/useImageSize: "unknown size" */}

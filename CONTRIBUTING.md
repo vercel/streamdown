@@ -6,7 +6,7 @@ Thank you for your interest in contributing to Streamdown! We welcome contributi
 
 ### Prerequisites
 
-- Node.js 20 or higher
+- Node.js 22.12 or higher (Node.js 24 recommended)
 - pnpm (version specified in package.json `packageManager` field)
 
 ### Setup
@@ -59,9 +59,9 @@ This is a monorepo managed with Turbo. The main package is located at:
 
 2. Make your changes and ensure:
    - All tests pass (`pnpm test`)
-   - Code is properly formatted (`pnpm format`)
+   - Code is properly formatted (`pnpm fix`)
    - Type checking passes (`pnpm check-types`)
-   - Linting passes (`pnpm lint`)
+   - Linting passes (`pnpm check`)
 
 3. Write or update tests for your changes
 

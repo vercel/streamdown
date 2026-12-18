@@ -66,9 +66,6 @@ export const usePinnedScroll = (
       // New streaming session — re-engage pin
       pinnedRef.current = true;
     }
-    if (!isActive) {
-      pinnedRef.current = true;
-    }
     wasActiveRef.current = isActive;
   }, [isActive]);
 
@@ -80,6 +77,7 @@ export const usePinnedScroll = (
     () => () => {
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);
+        frameRef.current = null;
       }
     },
     []

@@ -56,6 +56,35 @@ describe("Incomplete streaming images", () => {
     expect(placeholder).toBeTruthy();
   });
 
+  it("passes the placeholder and then the completed URL to a custom image renderer", () => {
+    const components = {
+      img: ({ alt, src }: { alt?: string; src?: string }) => (
+        <span data-src={src}>{alt}</span>
+      ),
+    };
+    const { container, rerender } = render(
+      <Streamdown components={components} mode="streaming">
+        {"![logo](https://exam"}
+      </Streamdown>
+    );
+
+    const pending = container.querySelector("[data-src]");
+    expect(pending?.getAttribute("data-src")).toBe(
+      "streamdown:incomplete-image"
+    );
+    expect(pending?.textContent).toBe("logo");
+    expect(container.querySelector("img")).toBeNull();
+
+    rerender(
+      <Streamdown components={components} mode="streaming">
+        {"![logo](https://example.com/logo.png)"}
+      </Streamdown>
+    );
+    expect(
+      container.querySelector("[data-src]")?.getAttribute("data-src")
+    ).toBe("https://example.com/logo.png");
+  });
+
   it("should not treat a normal https image as incomplete", () => {
     const { container } = render(
       <Streamdown mode="static">

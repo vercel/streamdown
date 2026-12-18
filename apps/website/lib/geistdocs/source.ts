@@ -1,14 +1,14 @@
 import { createSource } from "@vercel/geistdocs/source";
-import remarkMath from "remark-math";
 import { docs } from "@/.source/server";
 import { config } from "./config";
+import { math } from "./math";
 
 export const geistdocsSource = createSource({
   docs,
   config,
   markdown: {
     // Parse math in Markdown exports like `source.config.ts` does for the rendered page.
-    remarkPlugins: [remarkMath],
+    remarkPlugins: [math.remarkPlugin],
   },
 });
 

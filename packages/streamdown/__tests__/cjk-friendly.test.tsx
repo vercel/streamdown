@@ -1,6 +1,7 @@
-import { cjk } from "@streamdown/cjk";
+import { cjk, createCjkPlugin } from "@streamdown/cjk";
 import { render } from "@testing-library/react";
 import remarkGfm from "remark-gfm";
+import type { Pluggable } from "unified";
 import { describe, expect, it } from "vitest";
 import { Streamdown } from "../index";
 
@@ -191,6 +192,93 @@ describe("CJK (Chinese, Japanese, Korean) Friendly Support (#185)", () => {
   });
 
   describe("Strikethrough with CJK text", () => {
+    const markdown = "~単語~ and ~~二重~~";
+
+    it.each<[string, typeof cjk]>([
+      ["the default plugin", cjk],
+      ["an undefined option", createCjkPlugin({ singleTilde: undefined })],
+      ["an enabled option", createCjkPlugin({ singleTilde: true })],
+    ])("strikes through both words with %s", (_name, plugin) => {
+      const { container } = render(
+        <Streamdown mode="static" plugins={{ cjk: plugin }}>
+          {markdown}
+        </Streamdown>
+      );
+
+      expect(
+        Array.from(container.querySelectorAll("del"), (del) => del.textContent)
+      ).toEqual(["単語", "二重"]);
+    });
+
+    it.each<[string, Pluggable[] | undefined]>([
+      ["default GFM", undefined],
+      ["a bare GFM plugin", [remarkGfm]],
+      [
+        "a GFM tuple with conflicting options",
+        [[remarkGfm, Object.freeze({ singleTilde: true }), "extra argument"]],
+      ],
+      ["a GFM tuple enabled with true", [[remarkGfm, true]]],
+      ["a GFM tuple with null options", [[remarkGfm, null]]],
+    ])("preserves single tildes with %s", (_name, remarkPlugins) => {
+      if (remarkPlugins) {
+        for (const plugin of remarkPlugins) {
+          if (Array.isArray(plugin)) {
+            Object.freeze(plugin);
+          }
+        }
+        Object.freeze(remarkPlugins);
+      }
+      const { container } = render(
+        <Streamdown
+          mode="static"
+          plugins={{ cjk: createCjkPlugin({ singleTilde: false }) }}
+          remarkPlugins={remarkPlugins}
+        >
+          {markdown}
+        </Streamdown>
+      );
+
+      expect(container.textContent).toBe("~単語~ and 二重");
+      expect(
+        Array.from(container.querySelectorAll("del"), (del) => del.textContent)
+      ).toEqual(["二重"]);
+    });
+
+    it.each<[string, Pluggable[]]>([
+      ["absent", []],
+      ["disabled", [[remarkGfm, false]]],
+    ])("keeps tildes and URLs literal with GFM %s", (_name, gfm) => {
+      const content = "~単語~ and https://example.com";
+      const { container } = render(
+        <Streamdown
+          mode="static"
+          plugins={{ cjk: createCjkPlugin({ singleTilde: false }) }}
+          remarkPlugins={gfm}
+        >
+          {content}
+        </Streamdown>
+      );
+
+      expect(container.textContent).toBe(content);
+      expect(container.querySelector("a, del")).toBeNull();
+    });
+
+    it("does not override GFM in a preset", () => {
+      const { container } = render(
+        <Streamdown
+          mode="static"
+          plugins={{ cjk: createCjkPlugin({ singleTilde: false }) }}
+          remarkPlugins={[{ plugins: [remarkGfm] }]}
+        >
+          {markdown}
+        </Streamdown>
+      );
+
+      expect(
+        Array.from(container.querySelectorAll("del"), (del) => del.textContent)
+      ).toEqual(["単語", "二重"]);
+    });
+
     it("renders strikethrough text with Japanese punctuation", () => {
       const strikethrough = "~~削除されたテキスト（括弧付き）。~~";
       const { container } = render(
@@ -303,6 +391,39 @@ describe("CJK (Chinese, Japanese, Korean) Friendly Support (#185)", () => {
       expect(link?.textContent).toBe("www.example.com");
       expect(link?.getAttribute("href")).toBe("http://www.example.com/");
       expect(container.textContent).toBe(autolinkContent);
+    });
+
+    it("keeps bold around an autolink followed by CJK punctuation", () => {
+      const { container } = render(
+        <Streamdown
+          linkSafety={{ enabled: false }}
+          mode="streaming"
+          plugins={{ cjk }}
+        >
+          {"日本語版は **https://example.com/**、英語版は別ページです。"}
+        </Streamdown>
+      );
+
+      const link = container.querySelector(
+        '[data-streamdown="strong"] > [data-streamdown="link"]'
+      );
+      expect(link?.getAttribute("href")).toBe("https://example.com/");
+      expect(container.textContent).toBe(
+        "日本語版は https://example.com/、英語版は別ページです。"
+      );
+    });
+
+    it("keeps URLs past CJK punctuation intact while streaming without the plugin", () => {
+      const content = "見て https://example.com/a、_next";
+      const { container } = render(
+        <Streamdown linkSafety={{ enabled: false }} mode="streaming">
+          {content}
+        </Streamdown>
+      );
+
+      const link = container.querySelector('[data-streamdown="link"]');
+      expect(link?.textContent).toBe("https://example.com/a、_next");
+      expect(container.textContent).toBe(content);
     });
 
     it("keeps default autolink behavior without the CJK boundary plugin", () => {
