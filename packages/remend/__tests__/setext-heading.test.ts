@@ -311,4 +311,18 @@ describe("setext heading handling", () => {
     expect(remend("- a\n\t-")).toBe("- a\n\t-\u200B");
     expect(remend("- a\n \t-")).toBe("- a\n \t-\u200B");
   });
+
+  it("should protect an empty dash list item only where it underlines", () => {
+    expect(remend("here is a list\n- ")).toBe("here is a list\n- \u200B");
+    expect(remend("Some text\n- ")).toBe("Some text\n- \u200B");
+    // Indented into the item, the dash would underline "item"
+    expect(remend("- item\n  - ")).toBe("- item\n  - \u200B");
+    expect(remend("> quote\n> - ")).toBe("> quote\n> - \u200B");
+    // Sibling list items, blank lines and other containers can't be underlined
+    expect(remend("- item\n - ")).toBe("- item\n - ");
+    expect(remend("- item\n- ")).toBe("- item\n- ");
+    expect(remend("Paragraph\n\n- ")).toBe("Paragraph\n\n- ");
+    expect(remend("> quote\n- ")).toBe("> quote\n- ");
+    expect(remend("```\ntext\n- ")).toBe("```\ntext\n- ");
+  });
 });

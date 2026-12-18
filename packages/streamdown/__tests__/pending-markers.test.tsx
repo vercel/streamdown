@@ -1,3 +1,4 @@
+import { cjk } from "@streamdown/cjk";
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Streamdown } from "../index";
@@ -30,5 +31,38 @@ describe("pending inline markers", () => {
     const { container } = render(<Streamdown>{"- item\n - "}</Streamdown>);
     expect(container.textContent).not.toContain("-");
     expect(container.querySelectorAll("li")).toHaveLength(2);
+  });
+
+  it("combines pending markers with the CJK autolink boundary", () => {
+    const content = "日本語版は **https://example.com/**、英語版は **";
+    const props = {
+      linkSafety: { enabled: false },
+      mode: "streaming",
+      plugins: { cjk },
+      remend: { pendingInlineMarkers: true },
+    } as const;
+    const { container, rerender } = render(
+      <Streamdown isAnimating {...props}>
+        {content}
+      </Streamdown>
+    );
+    const link = () =>
+      container.querySelector(
+        '[data-streamdown="strong"] > [data-streamdown="link"]'
+      );
+    expect(link()?.getAttribute("href")).toBe("https://example.com/");
+    expect(container.textContent).toBe(
+      "日本語版は https://example.com/、英語版は"
+    );
+
+    rerender(
+      <Streamdown isAnimating={false} {...props}>
+        {content}
+      </Streamdown>
+    );
+    expect(link()?.getAttribute("href")).toBe("https://example.com/");
+    expect(container.textContent).toBe(
+      "日本語版は https://example.com/、英語版は **"
+    );
   });
 });

@@ -1,5 +1,12 @@
 import { isInsideCodeBlock } from "./code-block-utils";
-import { isWithinHtmlTag, isWithinMathBlock } from "./utils";
+import type { EmphasisMarker } from "./emphasis-delimiters";
+import { type EmphasisFlags, flagFor } from "./emphasis-handlers";
+import { getScan, inMathAt } from "./scan";
+import { isHorizontalRule, isWithinHtmlTag } from "./utils";
+
+type PendingMarkerOptions = Partial<
+  Record<keyof EmphasisFlags | "inlineKatex", boolean | undefined>
+>;
 
 const pendingMarker = /(?:^|\s)(\*{1,2}|_{1,2}|~~)$/;
 
@@ -25,17 +32,28 @@ const isInUnfinishedDestination = (text: string, position: number): boolean => {
   return depth > 0;
 };
 
-export const holdPendingInlineMarkers = (text: string): string => {
+export const holdPendingInlineMarkers = (
+  text: string,
+  options?: PendingMarkerOptions
+): string => {
   const match = pendingMarker.exec(text);
   if (!match || match.index + match[0].length !== text.length) {
+    return text;
+  }
+  const marker = match[1][0] as EmphasisMarker;
+  // Map markers to options the same way the emphasis handler does, so a
+  // disabled completion leaves its markers literal here too
+  if (options?.[flagFor({ marker, count: match[1].length })] === false) {
     return text;
   }
   const start = text.length - match[1].length;
   const line = text.slice(text.lastIndexOf("\n", start - 1) + 1);
   if (
     indentedCode.test(line) ||
+    isHorizontalRule(text, start, marker) ||
     isInsideCodeBlock(text, start) ||
-    isWithinMathBlock(text, start) ||
+    // A lone `$` only opens math when inline KaTeX is enabled
+    inMathAt(getScan(text), start, options?.inlineKatex === true) ||
     isWithinHtmlTag(text, start) ||
     isInUnfinishedDestination(text, start)
   ) {

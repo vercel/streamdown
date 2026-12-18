@@ -145,18 +145,17 @@ export const handleIncompleteSetextHeading = (text: string): string => {
   const last = splitQuoteMarkers(text.substring(lastNewlineIndex + 1));
   const lastLine = last.rest;
 
-  if (EMPTY_DASH_LIST_PATTERN.test(lastLine) && previousContent.trim()) {
-    return `${text}\u200B`;
-  }
-
   // Check if last line is only dashes or equals (potential setext heading underline)
   // We need to check for patterns like: "-", "--", "=", "=="
   // But NOT "---" or "===" (which are valid horizontal rules / setext headings)
-  // If there's trailing space after them, it already breaks the pattern
+  // If there's trailing space after them, it already breaks the pattern,
+  // except for a single dash: "- " is an empty list item, which can't
+  // interrupt a paragraph, so it still underlines the line before it
   const trimmedLastLine = lastLine.trim();
   const isDashUnderline =
     DASH_ONLY_PATTERN.test(trimmedLastLine) &&
-    !lastLine.match(DASH_WITH_SPACE_PATTERN);
+    (!lastLine.match(DASH_WITH_SPACE_PATTERN) ||
+      EMPTY_DASH_LIST_PATTERN.test(lastLine));
   const isEqualsUnderline =
     EQUALS_ONLY_PATTERN.test(trimmedLastLine) &&
     !lastLine.match(EQUALS_WITH_SPACE_PATTERN);

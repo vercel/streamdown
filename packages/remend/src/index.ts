@@ -101,15 +101,27 @@ export interface RemendOptions {
   strikethrough?: boolean | undefined;
 }
 
-const emptyListMarker = /^[ \t]*(?:[-+*]|\d+[.)])[ \t]+$/;
+const emptyListMarker = /^(?:[ \t]*>)*[ \t]*(?:[-+*]|\d+[.)])[ \t]+$/;
 
-const trimTrailingSpace = (text: string): string => {
+// Remove a single trailing space, but keep the one after an empty list marker
+// and, when holding pending markers, the one that keeps a trailing marker
+// literal (stripping it would expose a marker the next heal would hold)
+const trimTrailingSpace = (text: string, options?: RemendOptions): string => {
+  if (!text.endsWith(" ") || text.endsWith("  ")) {
+    return text;
+  }
   const lastLine = text.slice(text.lastIndexOf("\n") + 1);
-  return text.endsWith(" ") &&
-    !text.endsWith("  ") &&
-    !emptyListMarker.test(lastLine)
-    ? text.slice(0, -1)
-    : text;
+  if (emptyListMarker.test(lastLine)) {
+    return text;
+  }
+  const trimmed = text.slice(0, -1);
+  if (
+    options?.pendingInlineMarkers &&
+    holdPendingInlineMarkers(trimmed, options) !== trimmed
+  ) {
+    return text;
+  }
+  return trimmed;
 };
 
 // Helper to check if an option is enabled (defaults to true)
@@ -137,7 +149,7 @@ const builtInHandlers: Array<{
   handler: RemendHandler;
   optionKey: keyof Omit<
     RemendOptions,
-    "cjkAutolinkBoundary" | "handlers" | "linkMode"
+    "cjkAutolinkBoundary" | "handlers" | "linkMode" | "pendingInlineMarkers"
   >;
   earlyReturn?: (result: string) => boolean;
 }> = [
@@ -365,9 +377,9 @@ const remend = (text: string, options?: RemendOptions): string => {
 
   // Remove trailing whitespace if it's not a double space
   const input = options?.pendingInlineMarkers
-    ? holdPendingInlineMarkers(text)
+    ? holdPendingInlineMarkers(text, options)
     : text;
-  const result = trimTrailingSpace(input);
+  const result = trimTrailingSpace(input, options);
 
   // Get enabled built-in handlers
   const enabledBuiltIns = getEnabledBuiltInHandlers(options);
@@ -400,7 +412,7 @@ const remend = (text: string, options?: RemendOptions): string => {
     // A handler that removes a trailing fragment can expose a trailing space
     // (e.g. dropping an incomplete image). Strip it the same way the input
     // was stripped, so healed output re-heals to itself.
-    return trimTrailingSpace(output);
+    return trimTrailingSpace(output, options);
   };
 
   try {
