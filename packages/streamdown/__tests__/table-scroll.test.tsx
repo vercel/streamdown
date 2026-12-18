@@ -378,15 +378,17 @@ describe("pinned scroll frames", () => {
     fg: "#000",
   });
 
-  const renderStreamingBody = () => {
-    const view = renderWithContext(
-      <CodeBlockBody
-        language="js"
-        maxHeight={200}
-        result={resultWithLines(1)}
-      />,
-      { isAnimating: true }
+  const renderStreamingBody = (options?: { reactStrictMode: boolean }) => {
+    const block = (lines: number, isAnimating = true) => (
+      <StreamdownContext.Provider value={{ ...defaultContext, isAnimating }}>
+        <CodeBlockBody
+          language="js"
+          maxHeight={200}
+          result={resultWithLines(lines)}
+        />
+      </StreamdownContext.Provider>
     );
+    const view = render(block(1), options);
     const body = view.container.querySelector(
       '[data-streamdown="code-block-body"]'
     ) as HTMLElement;
@@ -398,17 +400,21 @@ describe("pinned scroll frames", () => {
     const scrollToSpy = vi.fn();
     body.scrollTo = scrollToSpy;
     const update = (lines: number, isAnimating = true) =>
-      view.rerender(
-        <StreamdownContext.Provider value={{ ...defaultContext, isAnimating }}>
-          <CodeBlockBody
-            language="js"
-            maxHeight={200}
-            result={resultWithLines(lines)}
-          />
-        </StreamdownContext.Provider>
-      );
+      view.rerender(block(lines, isAnimating));
     return { body, scrollToSpy, update };
   };
+
+  it("keeps pinning after Strict Mode replays the mount effects", () => {
+    const { scrollToSpy, update } = renderStreamingBody({
+      reactStrictMode: true,
+    });
+    vi.advanceTimersToNextFrame();
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+
+    update(2);
+    vi.advanceTimersToNextFrame();
+    expect(scrollToSpy).toHaveBeenCalledTimes(2);
+  });
 
   it("pins once for several updates within a frame", () => {
     const { scrollToSpy, update } = renderStreamingBody();
@@ -444,5 +450,22 @@ describe("pinned scroll frames", () => {
 
     vi.advanceTimersToNextFrame();
     expect(scrollToSpy).not.toHaveBeenCalled();
+  });
+
+  it("respects a scroll up on the last frame until a new stream starts", () => {
+    const { body, scrollToSpy, update } = renderStreamingBody();
+    vi.advanceTimersToNextFrame();
+    scrollToSpy.mockClear();
+
+    update(2);
+    body.scrollTop = 100;
+    body.dispatchEvent(new Event("scroll"));
+    update(2, false);
+    vi.advanceTimersToNextFrame();
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    update(3);
+    vi.advanceTimersToNextFrame();
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
   });
 });
