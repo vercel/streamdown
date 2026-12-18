@@ -1,5 +1,11 @@
 # @streamdown/code
 
+## 2.0.2
+
+### Patch Changes
+
+- 2974a7f: Highlight code with unnamed custom themes and keep colors separate when themes share a name.
+
 ## 2.0.1
 
 ### Patch Changes

@@ -1,5 +1,14 @@
 # remend
 
+## 1.5.3
+
+### Patch Changes
+
+- 91c047d: Keep bold, italic and strikethrough around a bare URL followed by CJK punctuation. `**https://example.com/**、続き` now links to `https://example.com/` in bold instead of linking to `https://example.com/**` with the asterisks showing, and `~https://example.com/~、続き` is struck through unless `singleTilde` is `false`. remend gets an opt-in `cjkAutolinkBoundary` option that ends bare URLs at the same CJK punctuation, which Streamdown turns on with `plugins.cjk`, so streaming no longer adds a closing `**` that turns the rest of the text bold. Without the option remend follows GFM and keeps URLs going past CJK punctuation.
+- 787ef9b: Preserve whitespace after empty list markers and add opt-in `pendingInlineMarkers` handling to hold ambiguous emphasis openers during streaming. Streamdown reveals remaining literal markers when `isAnimating` becomes false.
+- 034e965: Make the link URL mask end each destination where `findLinkClose` does, so emphasis delimiters after a nested `(` in a link URL (like Wikipedia's `List_of_The_Office_(American_TV_series)_episodes`) no longer get stray closers appended.
+- 63d4fbd: Keep a streaming `-` or `=` inside a block quote from turning the quoted line above it into a heading. `> Steps:` followed by `> -` rendered as an `h2` until the list item after the dash arrived. Outside block quotes this was already handled. A `-` or `=` at the end of an unclosed code block no longer gets a zero-width space added to the code.
+
 ## 1.5.2
 
 ### Patch Changes
