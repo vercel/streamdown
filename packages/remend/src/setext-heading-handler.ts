@@ -7,6 +7,7 @@ import { getScan } from "./scan";
 // Regex patterns defined at top level for performance
 const DASH_ONLY_PATTERN = /^-{1,2}$/;
 const DASH_WITH_SPACE_PATTERN = /^[\s]*-{1,2}[\s]+$/;
+const EMPTY_DASH_LIST_PATTERN = /^[ \t]*-[ \t]+$/;
 const EQUALS_ONLY_PATTERN = /^={1,2}$/;
 const EQUALS_WITH_SPACE_PATTERN = /^[\s]*={1,2}[\s]+$/;
 const LIST_ITEM_PATTERN = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?: +|\t)/;
@@ -147,11 +148,14 @@ export const handleIncompleteSetextHeading = (text: string): string => {
   // Check if last line is only dashes or equals (potential setext heading underline)
   // We need to check for patterns like: "-", "--", "=", "=="
   // But NOT "---" or "===" (which are valid horizontal rules / setext headings)
-  // If there's trailing space after them, it already breaks the pattern
+  // If there's trailing space after them, it already breaks the pattern,
+  // except for a single dash: "- " is an empty list item, which can't
+  // interrupt a paragraph, so it still underlines the line before it
   const trimmedLastLine = lastLine.trim();
   const isDashUnderline =
     DASH_ONLY_PATTERN.test(trimmedLastLine) &&
-    !lastLine.match(DASH_WITH_SPACE_PATTERN);
+    (!lastLine.match(DASH_WITH_SPACE_PATTERN) ||
+      EMPTY_DASH_LIST_PATTERN.test(lastLine));
   const isEqualsUnderline =
     EQUALS_ONLY_PATTERN.test(trimmedLastLine) &&
     !lastLine.match(EQUALS_WITH_SPACE_PATTERN);

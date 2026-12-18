@@ -799,15 +799,24 @@ const useStreamdown = (
   );
 
   // @streamdown/cjk ends bare URLs at CJK punctuation, so repair must too.
+  // Pending inline markers are only held while streaming, so the last render
+  // reveals any trailing marker that turned out to be literal.
   // Memoized so repairStream keeps its state while the props are unchanged.
   const hasCjk = Boolean(plugins?.cjk);
-  const effectiveRemendOptions = useMemo(
-    () =>
-      hasCjk && remendOptions?.cjkAutolinkBoundary === undefined
-        ? { ...remendOptions, cjkAutolinkBoundary: true }
-        : remendOptions,
-    [hasCjk, remendOptions]
-  );
+  const effectiveRemendOptions = useMemo(() => {
+    const cjkBoundary =
+      hasCjk && remendOptions?.cjkAutolinkBoundary === undefined;
+    if (!(cjkBoundary || remendOptions?.pendingInlineMarkers)) {
+      return remendOptions;
+    }
+    return {
+      ...remendOptions,
+      ...(cjkBoundary && { cjkAutolinkBoundary: true }),
+      ...(remendOptions?.pendingInlineMarkers && {
+        pendingInlineMarkers: isAnimating,
+      }),
+    };
+  }, [hasCjk, remendOptions, isAnimating]);
 
   // Apply remend to fix incomplete markdown BEFORE parsing into blocks
   // This prevents partial list items from being interpreted as setext headings

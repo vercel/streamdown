@@ -59,7 +59,7 @@ describe("setext heading handling", () => {
     // Simulate streaming where list items come in one by one
     const scenarios = [
       { input: "here is a list\n-", expected: "here is a list\n-\u200B" },
-      { input: "here is a list\n- ", expected: "here is a list\n-\u200B" }, // Trailing space removed, then zero-width joiner added
+      { input: "here is a list\n- ", expected: "here is a list\n- \u200B" }, // Keep list whitespace while preventing a setext heading
       {
         input: "here is a list\n- list item 1",
         expected: "here is a list\n- list item 1",
@@ -107,8 +107,8 @@ describe("setext heading handling", () => {
   it("should handle mixed whitespace and dashes", () => {
     const text = "Some text\n- ";
     const result = remend(text);
-    // Trailing single space is removed, then zero-width joiner is added to prevent setext heading interpretation
-    expect(result).toBe("Some text\n-\u200B");
+    // Keep the marker whitespace so the parser produces a list item, not literal text.
+    expect(result).toBe("Some text\n- \u200B");
   });
 
   it("should handle the original issue example precisely", () => {
@@ -310,5 +310,19 @@ describe("setext heading handling", () => {
     // Tabs expand to column 4, which is inside the item
     expect(remend("- a\n\t-")).toBe("- a\n\t-\u200B");
     expect(remend("- a\n \t-")).toBe("- a\n \t-\u200B");
+  });
+
+  it("should protect an empty dash list item only where it underlines", () => {
+    expect(remend("here is a list\n- ")).toBe("here is a list\n- \u200B");
+    expect(remend("Some text\n- ")).toBe("Some text\n- \u200B");
+    // Indented into the item, the dash would underline "item"
+    expect(remend("- item\n  - ")).toBe("- item\n  - \u200B");
+    expect(remend("> quote\n> - ")).toBe("> quote\n> - \u200B");
+    // Sibling list items, blank lines and other containers can't be underlined
+    expect(remend("- item\n - ")).toBe("- item\n - ");
+    expect(remend("- item\n- ")).toBe("- item\n- ");
+    expect(remend("Paragraph\n\n- ")).toBe("Paragraph\n\n- ");
+    expect(remend("> quote\n- ")).toBe("> quote\n- ");
+    expect(remend("```\ntext\n- ")).toBe("```\ntext\n- ");
   });
 });
