@@ -212,7 +212,7 @@ describe("setext heading handling", () => {
     expect(remend("```sql\nSELECT 1;\n--")).toBe("```sql\nSELECT 1;\n--");
     // A closed fence doesn't change anything after it
     expect(remend("```\ncode\n```\n> Steps:\n> -")).toBe(
-      "```\ncode\n```\n> Steps:\n> -​"
+      "```\ncode\n```\n> Steps:\n> -\u200B"
     );
   });
 
@@ -220,6 +220,88 @@ describe("setext heading handling", () => {
     // A different number of markers puts the dash in another container
     expect(remend("> quote\n> > -")).toBe("> quote\n> > -");
     expect(remend("> > quote\n> -")).toBe("> > quote\n> -");
+    expect(remend("> quote\n> > =")).toBe("> quote\n> > =");
+    expect(remend("> > quote\n> =")).toBe("> > quote\n> =");
+  });
+
+  it("should protect an underline after a lazy continuation line", () => {
+    // The unquoted line continues the quoted paragraph, so the underline in
+    // the quote still turns the whole paragraph into a heading
+    expect(remend("> Steps:\ncontinued\n> -")).toBe(
+      "> Steps:\ncontinued\n> -\u200B"
+    );
+    expect(remend("> Steps:\ncontinued\n> =")).toBe(
+      "> Steps:\ncontinued\n> =\u200B"
+    );
+    expect(remend("> > Steps:\n> continued\n> > -")).toBe(
+      "> > Steps:\n> continued\n> > -\u200B"
+    );
+    expect(remend("> > Steps:\n> continued\n> > =")).toBe(
+      "> > Steps:\n> continued\n> > =\u200B"
+    );
+    expect(remend("> Steps:\nfoo\nbar\n> -")).toBe(
+      "> Steps:\nfoo\nbar\n> -\u200B"
+    );
+    // Indented code can't interrupt a paragraph, so it is lazy text too
+    expect(remend("> Steps:\n    code\n> -")).toBe(
+      "> Steps:\n    code\n> -\u200B"
+    );
+    // Indented into the list item, the dash underlines the item's paragraph
+    expect(remend("> - item\ncontinuation\n>   -")).toBe(
+      "> - item\ncontinuation\n>   -\u200B"
+    );
+  });
+
+  it("should NOT modify an underline when the quote was closed", () => {
+    // A blank line ends the quote, so the dash starts a new one
+    expect(remend("> Steps:\n\ncontinued\n> -")).toBe(
+      "> Steps:\n\ncontinued\n> -"
+    );
+    expect(remend("> Steps:\n\ncontinued\n> =")).toBe(
+      "> Steps:\n\ncontinued\n> ="
+    );
+    // Lines that start a block of their own aren't lazy continuation lines
+    for (const line of [
+      "# heading",
+      "- item",
+      "-",
+      "1. item",
+      "2. item",
+      "---",
+      "```\ncode\n```",
+      "<div>",
+    ]) {
+      expect(remend(`> Steps:\n${line}\n> -`)).toBe(`> Steps:\n${line}\n> -`);
+    }
+    // Only an open paragraph can be continued lazily
+    expect(remend("> # Title\ncontinued\n> -")).toBe(
+      "> # Title\ncontinued\n> -"
+    );
+    expect(remend("> ---\ncontinued\n> -")).toBe("> ---\ncontinued\n> -");
+    // The paragraph is in the inner quote, which the dash isn't part of
+    expect(remend("> > Steps:\ncontinued\n> -")).toBe(
+      "> > Steps:\ncontinued\n> -"
+    );
+  });
+
+  it("should NOT modify an underline after a lazy list item line", () => {
+    // The lazy line continues the list item, and the unindented dash starts
+    // another item instead of underlining it
+    expect(remend("> - item\ncontinuation\n> -")).toBe(
+      "> - item\ncontinuation\n> -"
+    );
+    // An unindented equals sign is lazy text of the list item
+    expect(remend("> - item\ncontinuation\n> =")).toBe(
+      "> - item\ncontinuation\n> ="
+    );
+    expect(remend("> - item\n> =")).toBe("> - item\n> =");
+    expect(remend("- item\n=")).toBe("- item\n=");
+    expect(remend("> quote\n=")).toBe("> quote\n=");
+    expect(remend("- a\n  =")).toBe("- a\n  =\u200B");
+  });
+
+  it("should NOT modify an underline inside a quoted code fence", () => {
+    expect(remend("> ```\n> Steps:\n> -")).toBe("> ```\n> Steps:\n> -");
   });
 
   it("should still protect a dash indented into the list item", () => {
