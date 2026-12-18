@@ -2,15 +2,17 @@ import type { Element, Root } from "hast";
 import { type HardenOptions, harden } from "rehype-harden";
 import type { PluggableList } from "unified";
 import { unified } from "unified";
+import type { UrlTransform } from "../markdown";
 import { rehypeHarden } from "../rehype/harden";
 
 /**
- * The `rehype-harden` options in `rehypePlugins`, in order. Diagrams are
+ * The `rehype-harden` options in order, plus the caller URL transform. Diagrams are
  * rendered client-side and bypass the rehype pipeline, so their URLs are
  * checked against these instead.
  */
 export interface UrlPolicy {
   hardenOptions: readonly (HardenOptions | undefined)[];
+  urlTransform?: UrlTransform | undefined;
 }
 
 const includesWildcard = (list: readonly string[] | undefined) =>
@@ -28,10 +30,12 @@ const isUnrestricted = (options: HardenOptions | undefined): boolean =>
 /**
  * Read the URL policy from `rehypePlugins`. Plugins are collected by unified
  * itself, so tuples, presets and disabled (`false`) entries behave as in the
- * pipeline. Returns `undefined` when no entry restricts URLs.
+ * pipeline. A caller URL transform also enables hardening, even without a
+ * restrictive plugin entry.
  */
 export const getUrlPolicy = (
-  rehypePlugins: PluggableList | undefined
+  rehypePlugins: PluggableList | undefined,
+  urlTransform?: UrlTransform
 ): UrlPolicy | undefined => {
   const hardenOptions: (HardenOptions | undefined)[] = [];
   const { attachers } = unified().use(rehypePlugins ?? []);
@@ -51,10 +55,13 @@ export const getUrlPolicy = (
     );
   }
 
-  return hardenOptions.every(isUnrestricted) ? undefined : { hardenOptions };
+  if (!urlTransform && hardenOptions.every(isUnrestricted)) {
+    return undefined;
+  }
+  return urlTransform ? { hardenOptions, urlTransform } : { hardenOptions };
 };
 
-/** Stable identity for a policy, for memoizing inline plugin arrays. */
+/** Value key for inline plugin arrays; compare callback identity separately. */
 export const getUrlPolicyKey = (policy: UrlPolicy | undefined): string =>
   policy ? JSON.stringify(policy.hardenOptions) : "";
 
@@ -108,7 +115,22 @@ export const createUrlResolver = (policy: UrlPolicy): UrlResolver => {
       }
       current = next;
     }
+    if (current !== null && policy.urlTransform) {
+      // Match Markdown's callback API and ordering (after rehype-harden).
+      const element: Element = {
+        type: "element",
+        tagName,
+        properties: { [key]: current },
+        children: [],
+      };
+      current = policy.urlTransform(current, key, element) || null;
+    }
     cache.set(cacheKey, current);
+    if (current !== null) {
+      // Source rewriting and SVG cleanup share this resolver. A proxy URL
+      // already approved for this kind must not be transformed a second time.
+      cache.set(`${kind}:${current}`, current);
+    }
     return current;
   };
 

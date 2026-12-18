@@ -985,12 +985,18 @@ const useStreamdown = (
   // `rehypePlugins` arrays don't re-render every diagram on each update.
   const skipMermaidHardening = mermaid?.unsecureRawMermaidRender;
   const nextUrlPolicy = useMemo(
-    () => (skipMermaidHardening ? undefined : getUrlPolicy(rehypePlugins)),
-    [rehypePlugins, skipMermaidHardening]
+    () =>
+      skipMermaidHardening
+        ? undefined
+        : getUrlPolicy(rehypePlugins, props.urlTransform),
+    [rehypePlugins, skipMermaidHardening, props.urlTransform]
   );
   const urlPolicyKey = getUrlPolicyKey(nextUrlPolicy);
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by urlPolicyKey for value equality
-  const urlPolicy = useMemo(() => nextUrlPolicy, [urlPolicyKey]);
+  const urlPolicy = useMemo(
+    () => nextUrlPolicy,
+    [urlPolicyKey, nextUrlPolicy?.urlTransform]
+  );
 
   // Combined context value - single object reduces React tree overhead
   const contextValue = useMemo<StreamdownContextType>(
