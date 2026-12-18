@@ -983,14 +983,14 @@ const useStreamdown = (
   // Diagrams are rendered by plugins, outside the rehype pipeline, so they get
   // the pipeline's URL restrictions through context. Keyed by value so inline
   // `rehypePlugins` arrays don't re-render every diagram on each update.
-  const { urlTransform } = props;
+  const skipMermaidHardening = mermaid?.unsecureRawMermaidRender;
   const nextUrlPolicy = useMemo(
-    () => getUrlPolicy(rehypePlugins, urlTransform),
-    [rehypePlugins, urlTransform]
+    () => (skipMermaidHardening ? undefined : getUrlPolicy(rehypePlugins)),
+    [rehypePlugins, skipMermaidHardening]
   );
   const urlPolicyKey = getUrlPolicyKey(nextUrlPolicy);
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by urlPolicyKey for value equality
-  const urlPolicy = useMemo(() => nextUrlPolicy, [urlPolicyKey, urlTransform]);
+  const urlPolicy = useMemo(() => nextUrlPolicy, [urlPolicyKey]);
 
   // Combined context value - single object reduces React tree overhead
   const contextValue = useMemo<StreamdownContextType>(

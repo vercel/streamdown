@@ -1,9 +1,5 @@
 import type { DiagramPlugin, MermaidConfig } from "../plugin-types";
-import {
-  createRenderResolvers,
-  createUrlResolver,
-  type UrlPolicy,
-} from "./harden";
+import { createUrlResolver, type UrlPolicy } from "./harden";
 import { sanitizeMermaidSource } from "./sanitize-source";
 import { sanitizeMermaidSvg } from "./sanitize-svg";
 
@@ -16,18 +12,47 @@ const createRenderId = (chart: string): string => {
   return `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 };
 
+// Mermaid's default secure keys; `secure` in the config replaces the list
+const MERMAID_SECURE_KEYS = [
+  "secure",
+  "securityLevel",
+  "startOnLoad",
+  "maxTextSize",
+  "suppressErrorRendering",
+  "maxEdges",
+];
+
+/**
+ * HTML labels let `<img>` and `<a>` in a label reach the DOM while Mermaid
+ * lays the diagram out. They are turned off, and `htmlLabels` becomes a secure
+ * key so `%%{init}%%` or frontmatter in the diagram cannot turn them back on
+ * (Mermaid strips secure keys at every level, `flowchart.htmlLabels` too).
+ */
+const hardenConfig = (config: MermaidConfig | undefined): MermaidConfig => ({
+  ...config,
+  htmlLabels: false,
+  secure: [
+    ...new Set([
+      ...MERMAID_SECURE_KEYS,
+      ...((config?.secure as string[] | undefined) ?? []),
+      "htmlLabels",
+    ]),
+  ],
+});
+
 interface RenderOptions {
   chart: string;
   config?: MermaidConfig | undefined;
   plugin: DiagramPlugin;
-  /** URL restrictions from `rehypePlugins` and `urlTransform`, if any. */
+  /** URL restrictions from `rehypePlugins`, if any. */
   urlPolicy?: UrlPolicy | undefined;
 }
 
 /**
- * Render a diagram to an SVG string. When the policy restricts URLs, the
- * source is cleaned before Mermaid sees it (Mermaid fetches images while it
- * lays the diagram out) and the SVG is cleaned again before it is returned.
+ * Render a diagram to an SVG string. When the policy restricts URLs, HTML
+ * labels are turned off, the source is cleaned before Mermaid sees it (Mermaid
+ * loads images while it lays the diagram out) and the SVG is cleaned again
+ * before it is returned.
  */
 export const renderMermaidSvg = async ({
   chart,
@@ -35,15 +60,16 @@ export const renderMermaidSvg = async ({
   plugin,
   urlPolicy,
 }: RenderOptions): Promise<string> => {
-  const mermaid = plugin.getMermaid(config);
-  const resolvers = urlPolicy
-    ? createRenderResolvers(createUrlResolver(urlPolicy))
-    : undefined;
-  const source = resolvers
-    ? sanitizeMermaidSource(chart, resolvers.source)
-    : chart;
+  if (!urlPolicy) {
+    const { svg } = await plugin
+      .getMermaid(config)
+      .render(createRenderId(chart), chart);
+    return svg;
+  }
 
-  const { svg } = await mermaid.render(createRenderId(chart), source);
-
-  return resolvers && svg ? sanitizeMermaidSvg(svg, resolvers.svg) : svg;
+  const resolver = createUrlResolver(urlPolicy);
+  const { svg } = await plugin
+    .getMermaid(hardenConfig(config))
+    .render(createRenderId(chart), sanitizeMermaidSource(chart, resolver));
+  return svg ? sanitizeMermaidSvg(svg, resolver) : svg;
 };
