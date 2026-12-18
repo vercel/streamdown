@@ -400,6 +400,18 @@ describe("Mermaid diagrams follow the URL restrictions of Streamdown", () => {
 
   it.each([
     [
+      "YAML-continued fontFamily",
+      `---\nconfig:\n  fontFamily: "x;background:u\\\n    rl(${SECRET})"\n---\nflowchart TD\n  A --> B[Done]`,
+    ],
+    [
+      "YAML-continued themeCSS",
+      `---\nconfig:\n  themeCSS: ".node{fill:u\\\n    rl(${SECRET})}"\n---\nflowchart TD\n  A --> B[Done]`,
+    ],
+    [
+      "eight-digit YAML escape",
+      `---\nconfig:\n  themeCSS: ".node{fill:\\U00000075rl(${SECRET})}"\n---\nflowchart TD\n  A --> B[Done]`,
+    ],
+    [
       "a quote in a comment",
       `flowchart TD\n  %% <x a='\n  A["<img src=${SECRET}>'"] --> B[Done]`,
     ],

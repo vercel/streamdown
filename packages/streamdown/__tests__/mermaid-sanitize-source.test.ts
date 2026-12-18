@@ -369,6 +369,28 @@ describe("sanitizeMermaidSource", () => {
       expect(result).toContain("flowchart TD\n  A --> B");
     });
 
+    it.each([
+      ["fontFamily", '"x;background:u\\\n    rl(https://attacker.example/p)"'],
+      ["themeCSS", '".node{fill:u\\\n    rl(https://attacker.example/p)}"'],
+      [
+        "eight-digit YAML escape",
+        '".node{fill:\\U00000075rl(https://attacker.example/p)}"',
+      ],
+      [
+        "escaped function",
+        '".node{fill:\\u0075\\\n    rl(https://attacker.example/p)}"',
+      ],
+      ["CRLF", '".node{fill:u\\\r\n    rl(https://attacker.example/p)}"'],
+      [
+        "multiple continuations",
+        '".node{fill:u\\\n    r\\\n    l(https://attacker.example/p)}"',
+      ],
+    ])("blocks CSS hidden by YAML line continuation: %s", (key, value) => {
+      const property = key === "fontFamily" ? "fontFamily" : "themeCSS";
+      const source = `---\nconfig:\n  ${property}: ${value}\n---\nflowchart LR\n  A --> B`;
+      expect(sanitize(source)).toBe("flowchart LR\n  A --> B");
+    });
+
     it("keeps local url(#id) references and harmless CSS", () => {
       for (const source of [
         `A["<span style='fill:url(#gradient)'>x</span>"]`,

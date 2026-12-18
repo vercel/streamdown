@@ -15,9 +15,13 @@ const MAX_CODE_POINT = 0x10_ff_ff;
 const ENTITY_REGEX =
   /&#(\d+);?|&#x([0-9a-f]+);?|&(amp|lt|gt|quot)(?![a-z0-9=])|&([a-z][a-z0-9]*);|#(\d+);|#([a-z][a-z0-9]*);/gi;
 const HEX_ESCAPE_REGEX =
-  /\\u\{([0-9a-f]+)\}|\\u([0-9a-f]{4})|\\U([0-9a-f]{8})|\\x([0-9a-f]{2})/gi;
+  /\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})|\\x([0-9a-fA-F]{2})/g;
 const CSS_ESCAPE_REGEX = /\\(?:([0-9a-f]{1,6})[ \t\r\n\f]?|(\r\n|[^\n\r\f]))/gi;
 const CSS_LINE_CONTINUATION_REGEX = /\\(?:\r\n|[\n\r\f])/g;
+// YAML double-quoted scalars consume indentation and blank lines after an
+// escaped line break. CSS continuation only removes the line break itself.
+// Check the YAML spelling before CSS unescaping loses that distinction.
+const YAML_LINE_CONTINUATION_REGEX = /\\(?:\r\n|[\n\r])[ \t\r\n]*/g;
 const CSS_COMMENT_REGEX = /\/\*[\s\S]*?(?:\*\/|$)/g;
 
 const fromCodePoint = (value: string, radix: number): string => {
@@ -71,7 +75,8 @@ const unescapeCss = (text: string): string =>
 export const decodeFully = (text: string): string => {
   let current = text;
   for (let pass = 0; pass < MAX_DECODE_PASSES; pass += 1) {
-    const next = decodeEntities(unescapeCss(unescapeHex(current))).replace(
+    const unfolded = current.replace(YAML_LINE_CONTINUATION_REGEX, "");
+    const next = decodeEntities(unescapeCss(unescapeHex(unfolded))).replace(
       CSS_COMMENT_REGEX,
       ""
     );
@@ -105,13 +110,16 @@ const YAML_ESCAPES: Record<string, string> = {
   P: "\u2029",
 };
 const YAML_ESCAPE_REGEX =
-  /\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|U([0-9a-f]{8})|([\s\S]))/gi;
+  /\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|(\r\n|[\n\r])[ \t\r\n]*|([\s\S]))/g;
 
 /** Decode the contents of a YAML double-quoted scalar. */
 export const unescapeYamlString = (text: string): string =>
   text.replace(
     YAML_ESCAPE_REGEX,
-    (match, byte, short, long, character: string) => {
+    (match, byte, short, long, continuation, character: string) => {
+      if (continuation !== undefined) {
+        return "";
+      }
       const hex: string | undefined = byte ?? short ?? long;
       if (hex !== undefined) {
         return fromCodePoint(hex, 16);
