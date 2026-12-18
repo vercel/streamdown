@@ -1,5 +1,23 @@
 # streamdown
 
+## 2.8.4
+
+### Patch Changes
+
+- 91c047d: Keep bold, italic and strikethrough around a bare URL followed by CJK punctuation. `**https://example.com/**、続き` now links to `https://example.com/` in bold instead of linking to `https://example.com/**` with the asterisks showing, and `~https://example.com/~、続き` is struck through unless `singleTilde` is `false`. remend gets an opt-in `cjkAutolinkBoundary` option that ends bare URLs at the same CJK punctuation, which Streamdown turns on with `plugins.cjk`, so streaming no longer adds a closing `**` that turns the rest of the text bold. Without the option remend follows GFM and keeps URLs going past CJK punctuation.
+- fe6449c: Keep code blocks and tables in place when a footnote or link definition arrives late in a stream.
+- 78135a7: Declare `@types/react` as an optional peer dependency. The published types import from `react`, so package managers that keep packages outside the project, such as pnpm with `virtualStoreType: global`, need it to link the React types next to `streamdown`.
+- bd44aba: Keep Markdown processor caches separate for different Unified plugin presets, including nested plugins and their options. Components using different presets no longer reuse each other's rendering behavior.
+- 6bd65dd: Keep tables and code blocks scrolling in Strict Mode and respect readers who scroll up just before a stream ends.
+- 787ef9b: Preserve whitespace after empty list markers and add opt-in `pendingInlineMarkers` handling to hold ambiguous emphasis openers during streaming. Streamdown reveals remaining literal markers when `isAnimating` becomes false.
+- 537b583: Display streamed code while syntax highlighting loads and preserve the colors of existing tokens.
+- f9b0e57: Keep emoji and combining marks together during streaming animations.
+- Updated dependencies [91c047d]
+- Updated dependencies [787ef9b]
+- Updated dependencies [034e965]
+- Updated dependencies [63d4fbd]
+  - remend@1.5.3
+
 ## 2.8.3
 
 ### Patch Changes
