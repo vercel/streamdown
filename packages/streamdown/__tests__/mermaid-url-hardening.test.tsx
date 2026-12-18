@@ -1,11 +1,13 @@
 import { createMermaidPlugin } from "@streamdown/mermaid";
 import { render, waitFor } from "@testing-library/react";
 import { harden } from "rehype-harden";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultRehypePlugins, Streamdown } from "../index";
 import { createUrlResolver, getUrlPolicy } from "../lib/mermaid/harden";
+import { renderMermaidSvg } from "../lib/mermaid/render";
 import { sanitizeMermaidSource } from "../lib/mermaid/sanitize-source";
 import { sanitizeMermaidSvg } from "../lib/mermaid/sanitize-svg";
+import type { DiagramPlugin } from "../lib/plugin-types";
 import {
   installMermaidDomPolyfills,
   trackInsertedUrls,
@@ -89,6 +91,49 @@ describe("sanitizeMermaidSource", () => {
     expect(clean('A@{ img: "/logo.png" }')).toBe("A");
   });
 
+  it.each([
+    4000, 16_000, 64_000,
+  ])("checks plain image scalars containing %i spaces without suffix rescans", (count) => {
+    for (const space of [" ", "\t"]) {
+      const url = `${CDN_IMAGE}${space.repeat(count)}suffix`;
+      const image = vi.fn((value: string) => value);
+      const start = performance.now();
+      const sanitized = sanitizeMermaidSource(`A@{ img: ${url} }`, {
+        image,
+        link: resolver.link,
+      });
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(image).toHaveBeenCalledExactlyOnceWith(url);
+      expect(sanitized).toBe(`A@{ img: ${JSON.stringify(url)} }`);
+      // The same input still goes through the real URL policy and is blocked.
+      expect(clean(`A@{ img: ${SECRET}${space.repeat(count)}suffix }`)).toBe(
+        "A"
+      );
+    }
+  });
+
+  it.each([
+    ", h: 60",
+    "\nlabel: x",
+    " # comment",
+    "",
+  ])("preserves the boundary after a plain image scalar: %j", (boundary) => {
+    expect(clean(`A@{ img: ${CDN_IMAGE}  ${boundary}}`)).toBe(
+      `A@{ img: "${CDN_IMAGE}"  ${boundary}}`
+    );
+  });
+
+  it("checks quoted keys, quoted values, and every duplicate image entry", () => {
+    expect(clean(`A@{ 'img': '${CDN_IMAGE}', "img": "${CDN_IMAGE}" }`)).toBe(
+      `A@{ img: "${CDN_IMAGE}", img: "${CDN_IMAGE}" }`
+    );
+    expect(clean(`A@{ img: ${CDN_IMAGE}, img: ${SECRET} }`)).toBe("A");
+    expect(clean(`A@{ img: "${CDN_IMAGE}" extra }`)).toBe("A");
+    expect(clean("A@{ img: 'unterminated }")).toBe("A");
+    expect(clean('A@{ img: "" }')).toBe("A");
+    expect(clean("A@{ img: , h: 60 }")).toBe("A");
+  });
+
   it("fails closed on YAML it cannot read with certainty", () => {
     expect(clean(`A@{ label: &u "${SECRET}", img: *u }`)).toBe("A");
     expect(clean(`A@{ "i\\x6dg": "${SECRET}" }`)).toBe("A");
@@ -157,6 +202,53 @@ describe("sanitizeMermaidSource", () => {
     expect(clean("flowchart LR\n  classDef c fill:#f9f,stroke:#333")).toBe(
       "flowchart LR\n  classDef c fill:#f9f,stroke:#333"
     );
+  });
+});
+
+describe("Mermaid source work limit", () => {
+  const mockPlugin = () => {
+    const renderSvg = vi.fn().mockResolvedValue({ svg: "" });
+    const plugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: vi.fn(() => ({ initialize: vi.fn(), render: renderSvg })),
+    };
+    return { plugin, renderSvg };
+  };
+
+  it("rejects oversized restricted diagrams before source processing or plugin initialization", async () => {
+    const { plugin } = mockPlugin();
+    // A larger Mermaid configuration must not bypass the hardening work limit.
+    await expect(
+      renderMermaidSvg({
+        chart: `A@{ img: ${SECRET}${" ".repeat(50_001)}suffix }`,
+        config: { maxTextSize: 100_000 },
+        plugin,
+        urlPolicy: { hardenOptions: [restricted] },
+      })
+    ).rejects.toThrow("URL-hardening limit");
+    expect(plugin.getMermaid).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    50_000, 50_001,
+  ])("does not limit unrestricted diagrams of %i characters", async (length) => {
+    const { plugin, renderSvg } = mockPlugin();
+    const chart = "x".repeat(length);
+    await renderMermaidSvg({ chart, plugin });
+    expect(renderSvg).toHaveBeenCalledWith(expect.any(String), chart);
+  });
+
+  it("accepts restricted diagrams at the work limit", async () => {
+    const { plugin, renderSvg } = mockPlugin();
+    const chart = "x".repeat(50_000);
+    await renderMermaidSvg({
+      chart,
+      plugin,
+      urlPolicy: { hardenOptions: [restricted] },
+    });
+    expect(renderSvg).toHaveBeenCalledWith(expect.any(String), chart);
   });
 });
 

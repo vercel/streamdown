@@ -44,8 +44,50 @@ const UNSAFE_YAML_REGEX = /[\\&*!?|>{}[\]]|<</;
 const ESCAPED_KEY_REGEX = /"[^"\n]*\\[^"\n]*"\s*:/;
 const IMG_SUBSTRING_REGEX = /img/g;
 const UNSAFE_REWRITE_REGEX = /["\n]/;
-const IMG_ENTRY_REGEX =
-  /(^|[\s,])(["']?)img\2\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,#"'][^,\n#]*?))(?=[^\S\n]*(?:,|\n|#|$))/g;
+const IMG_KEY_REGEX = /(^|[\s,])(["']?)img\2\s*:\s*/g;
+const SCALAR_END_REGEX = /[,\n#]/;
+const HORIZONTAL_SPACE_REGEX = /[^\S\n]/;
+
+// Read each scalar once. In particular, do not pair a lazy plain-scalar match
+// with a whitespace lookahead: each space would rescan the remaining suffix.
+const readImageScalar = (
+  metadata: string,
+  start: number
+): { url: string; end: number } | null => {
+  const quote = metadata[start];
+  let end = start;
+  if (quote === '"' || quote === "'") {
+    end += 1;
+    while (
+      end < metadata.length &&
+      metadata[end] !== quote &&
+      metadata[end] !== "\n"
+    ) {
+      end += 1;
+    }
+    if (metadata[end] !== quote) {
+      return null;
+    }
+    const url = metadata.slice(start + 1, end);
+    end += 1;
+    let boundary = end;
+    while (
+      boundary < metadata.length &&
+      HORIZONTAL_SPACE_REGEX.test(metadata[boundary])
+    ) {
+      boundary += 1;
+    }
+    return boundary === metadata.length ||
+      SCALAR_END_REGEX.test(metadata[boundary])
+      ? { url, end }
+      : null;
+  }
+  while (end < metadata.length && !SCALAR_END_REGEX.test(metadata[end])) {
+    end += 1;
+  }
+  const url = metadata.slice(start, end).trimEnd();
+  return url ? { url, end: start + url.length } : null;
+};
 
 /**
  * Return the metadata with every `img` URL checked (and rewritten as the
@@ -64,30 +106,26 @@ const sanitizeShapeMetadata = (
     return null;
   }
   let entries = 0;
-  let blocked = false;
-  const sanitized = metadata.replace(
-    IMG_ENTRY_REGEX,
-    (
-      _match,
-      prefix: string,
-      _quote: string,
-      doubleQuoted?: string,
-      singleQuoted?: string,
-      plain?: string
-    ) => {
-      entries += 1;
-      const url = doubleQuoted ?? singleQuoted ?? plain?.trim() ?? "";
-      const resolved = url ? resolver.image(url) : null;
-      if (resolved === null || UNSAFE_REWRITE_REGEX.test(resolved)) {
-        blocked = true;
-        return "";
-      }
-      return `${prefix}img: ${JSON.stringify(resolved)}`;
+  let sanitized = "";
+  let cursor = 0;
+  IMG_KEY_REGEX.lastIndex = 0;
+  let key = IMG_KEY_REGEX.exec(metadata);
+  while (key) {
+    const scalar = readImageScalar(metadata, IMG_KEY_REGEX.lastIndex);
+    const resolved = scalar?.url ? resolver.image(scalar.url) : null;
+    if (!scalar || resolved === null || UNSAFE_REWRITE_REGEX.test(resolved)) {
+      return null;
     }
-  );
+    entries += 1;
+    sanitized += `${metadata.slice(cursor, key.index)}${key[1]}img: ${JSON.stringify(resolved)}`;
+    cursor = scalar.end;
+    IMG_KEY_REGEX.lastIndex = scalar.end;
+    key = IMG_KEY_REGEX.exec(metadata);
+  }
+  sanitized += metadata.slice(cursor);
   // Every `img` must have been an entry we checked
   const occurrences = metadata.match(IMG_SUBSTRING_REGEX)?.length ?? 0;
-  return blocked || entries !== occurrences ? null : sanitized;
+  return entries !== occurrences ? null : sanitized;
 };
 
 const findLastMetadataEnds = (source: string): [number, number] => {

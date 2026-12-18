@@ -12,6 +12,10 @@ const createRenderId = (chart: string): string => {
   return `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 };
 
+// Keep attacker-controlled source work bounded before hashing or sanitization.
+// This matches Mermaid's default maxTextSize; restrictive policies never raise it.
+const MAX_HARDENED_SOURCE_LENGTH = 50_000;
+
 // Mermaid's default secure keys; `secure` in the config replaces the list
 const MERMAID_SECURE_KEYS = [
   "secure",
@@ -65,6 +69,12 @@ export const renderMermaidSvg = async ({
       .getMermaid(config)
       .render(createRenderId(chart), chart);
     return svg;
+  }
+
+  if (chart.length > MAX_HARDENED_SOURCE_LENGTH) {
+    throw new Error(
+      "Mermaid source exceeds the URL-hardening limit of 50000 characters"
+    );
   }
 
   const resolver = createUrlResolver(urlPolicy);
