@@ -120,6 +120,8 @@ Set `sep: "char"` to animate each character individually instead of whole words:
 
 This creates a typewriter-like effect but generates more DOM nodes. Use it sparingly.
 
+With `Intl.Segmenter`, a streamed 👩 updates to 👩🏽‍💻 without restarting the fade.
+
 ## Custom animations
 
 Define your own `@keyframes` and reference them by name:
@@ -205,6 +207,28 @@ The animation skips text inside these elements to avoid breaking their layout:
 Inline `<code>` (backtick spans) **is** animated — wrapping words in style-inheriting spans is layout-neutral, same as surrounding paragraphs.
 
 This means fenced code blocks, syntax-highlighted code, math equations, and diagrams render without animation spans, while inline code fades in with the prose.
+
+## Reduced motion
+
+`styles.css` respects the `prefers-reduced-motion: reduce` media query. When a user has asked their OS or browser for less motion, every animated span falls back to the opacity-only `fadeIn` keyframes, so `slideUp` and `blurIn` no longer move or blur. This includes custom animations, which also fall back to the fade. Words still reveal as they stream.
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  [data-sd-animate] {
+    animation-name: sd-fadeIn;
+  }
+}
+```
+
+If you want to disable the animation entirely under reduced motion, override it in your own CSS:
+
+```css
+@media (prefers-reduced-motion: reduce) {
+  [data-sd-animate] {
+    animation: none;
+  }
+}
+```
 
 ## Fast-streaming models
 

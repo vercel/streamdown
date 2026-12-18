@@ -8,6 +8,7 @@ import {
   createHighlighter,
   type GrammarState,
   type HighlighterGeneric,
+  normalizeTheme,
   type SpecialLanguage,
   type ThemedToken,
   type ThemeRegistrationAny,
@@ -184,6 +185,8 @@ interface IncrementalState {
   prefix: string;
   /** Token rows for the lines in `prefix` */
   rows: ThemedToken[][];
+  /** Custom themes sharing a highlighter may use different colors. */
+  themes: ResolvedThemes;
 }
 
 // Recent incremental states per highlighter (language + themes), most recent
@@ -194,13 +197,19 @@ const MAX_INCREMENTAL_STATES = 4;
 
 const takeIncrementalState = (
   stateKey: string,
-  code: string
+  code: string,
+  themes: ResolvedThemes
 ): IncrementalState | undefined => {
   const states = incrementalStates.get(stateKey);
   if (!states) {
     return;
   }
-  const index = states.findIndex((state) => code.startsWith(state.prefix));
+  const index = states.findIndex(
+    (state) =>
+      state.themes.light === themes.light &&
+      state.themes.dark === themes.dark &&
+      code.startsWith(state.prefix)
+  );
   return index === -1 ? undefined : states.splice(index, 1)[0];
 };
 
@@ -235,9 +244,9 @@ const tokenize = (
   code: string,
   stateKey: string,
   lang: BundledLanguage | SpecialLanguage,
-  themes: { light: string; dark: string }
+  themes: ResolvedThemes
 ): TokensResult => {
-  const state = takeIncrementalState(stateKey, code);
+  const state = takeIncrementalState(stateKey, code, themes);
   let prefix = state ? state.prefix : "";
   let rows = state ? state.rows : [];
   let grammarState = state?.grammarState;
@@ -257,7 +266,7 @@ const tokenize = (
     rows = rows.concat(newRows);
     grammarState = completed.grammarState;
     prefix = code.slice(0, lineEnd);
-    storeIncrementalState(stateKey, { grammarState, prefix, rows });
+    storeIncrementalState(stateKey, { grammarState, prefix, rows, themes });
   } else if (state) {
     storeIncrementalState(stateKey, state);
   }
@@ -272,21 +281,70 @@ const tokenize = (
   return { ...tail, tokens: rows.concat(tail.tokens) };
 };
 
-const getThemeName = (theme: ThemeInput): string =>
-  typeof theme === "string" ? theme : (theme.name ?? "custom");
+type ResolvedThemes = Record<"light" | "dark", ThemeInput>;
 
+interface CustomTheme {
+  key: number;
+  value: ReturnType<typeof normalizeTheme>;
+}
+
+const customThemes = new WeakMap<
+  ThemeRegistrationAny,
+  Map<string, CustomTheme>
+>();
+let nextThemeId = 0;
+
+// Two theme files can share a name. Identify them by the caller's objects,
+// and normalize each only once per name used in Shiki's grammar state.
+const resolveTheme = (theme: ThemeInput, name: string) => {
+  if (typeof theme === "string") {
+    return { key: theme, value: theme };
+  }
+  let variants = customThemes.get(theme);
+  if (!variants) {
+    variants = new Map();
+    customThemes.set(theme, variants);
+  }
+  let cached = variants.get(name);
+  if (!cached) {
+    cached = {
+      key: nextThemeId++,
+      // Shiki may rewrite colors and prepend a default setting.
+      value: normalizeTheme({
+        ...theme,
+        name,
+        colors: { ...theme.colors },
+        settings: [...(theme.settings ?? theme.tokenColors ?? [])],
+      }),
+    };
+    variants.set(name, cached);
+  }
+  return cached;
+};
+
+const getThemeName = (theme: ThemeInput) =>
+  typeof theme === "string" ? theme : theme.name;
+
+const resolveThemes = ([light, dark]: [ThemeInput, ThemeInput]) => {
+  const lightName = getThemeName(light) || "custom-light";
+  const darkName = getThemeName(dark) || "custom-dark";
+  // Grammar state stores a stack per name. Keep the two stacks distinct.
+  const same = lightName === darkName;
+  return {
+    light: resolveTheme(light, same ? `${lightName}-light` : lightName),
+    dark: resolveTheme(dark, same ? `${darkName}-dark` : darkName),
+  };
+};
+
+const bundledName = (theme: ThemeInput) =>
+  typeof theme === "string" ? theme : "";
+
+// Only bundled themes need to load. Custom objects go directly to codeToTokens
+// so a new object does not require a new highlighter.
 const getHighlighterCacheKey = (
   language: BundledLanguage | SpecialLanguage,
   themes: [ThemeInput, ThemeInput]
-) => `${language}-${getThemeName(themes[0])}-${getThemeName(themes[1])}`;
-
-// The full code is part of the key so a lookup can never return the tokens
-// of different code.
-const getTokensCacheKey = (
-  code: string,
-  language: string,
-  themeNames: [string, string]
-) => `${language}:${themeNames[0]}:${themeNames[1]}\n${code}`;
+) => `${language}:${bundledName(themes[0])}:${bundledName(themes[1])}`;
 
 const getHighlighter = (
   language: BundledLanguage | SpecialLanguage,
@@ -301,7 +359,7 @@ const getHighlighter = (
   }
 
   const highlighterPromise = createHighlighter({
-    themes,
+    themes: themes.filter((theme) => typeof theme === "string"),
     langs: [language],
     engine: jsEngine,
   });
@@ -343,10 +401,7 @@ export function createCodePlugin(
       callback?: (result: HighlightResult) => void
     ): HighlightResult | null {
       const resolvedLanguage = normalizeLanguage(language);
-      const themeNames: [string, string] = [
-        getThemeName(themes[0]),
-        getThemeName(themes[1]),
-      ];
+      const { light, dark } = resolveThemes(themes);
 
       // Resolve language to 'text' if not supported (e.g. truncated identifier)
       const safeLanguage: BundledLanguage | SpecialLanguage = languageNames.has(
@@ -354,7 +409,7 @@ export function createCodePlugin(
       )
         ? (resolvedLanguage as BundledLanguage)
         : "text";
-      const tokensCacheKey = getTokensCacheKey(code, safeLanguage, themeNames);
+      const tokensCacheKey = `${safeLanguage}:${light.key}:${dark.key}\n${code}`;
 
       const cached = getCachedTokens(tokensCacheKey);
       if (cached) {
@@ -379,7 +434,7 @@ export function createCodePlugin(
               code,
               `${getHighlighterCacheKey(safeLanguage, themes)}:${langToUse}`,
               langToUse,
-              { light: themeNames[0], dark: themeNames[1] }
+              { light: light.value, dark: dark.value }
             );
             if (!isIncomplete) {
               setCachedTokens(tokensCacheKey, result);

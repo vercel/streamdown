@@ -1,6 +1,11 @@
 import type { BundledLanguage, ThemeRegistrationAny } from "shiki";
 import { describe, expect, it, vi } from "vitest";
-import { code, createCodePlugin } from "../index";
+import {
+  code,
+  createCodePlugin,
+  type HighlightOptions,
+  type HighlightResult,
+} from "../index";
 
 describe("code", () => {
   describe("plugin properties", () => {
@@ -364,38 +369,68 @@ describe("createCodePlugin", () => {
     expect(themes[1]).toBe(customDark);
   });
 
-  it("should use 'custom' fallback when theme object has name undefined", async () => {
-    // This tests the `theme.name ?? "custom"` fallback in getThemeName (line 111)
-    // A theme with name=undefined triggers the ?? "custom" path for cache keys
-    const consoleSpy = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => undefined);
-
-    const noNameTheme = {
+  it.each([
+    undefined,
+    "paper",
+  ])("registers both themes with name %s", async (name) => {
+    const light: ThemeRegistrationAny = {
+      name,
       type: "light",
-      colors: { "editor.background": "#fff" },
-      tokenColors: [],
-    } as ThemeRegistrationAny;
+      colors: { "editor.foreground": "#112233" },
+    };
+    const dark: ThemeRegistrationAny = {
+      name,
+      type: "dark",
+      colors: { "editor.foreground": "#eeccaa" },
+    };
+    const callback = vi.fn();
+    code.highlight(
+      { code: "example", language: "javascript", themes: [light, dark] },
+      callback
+    );
 
-    const plugin = createCodePlugin({
-      themes: [noNameTheme, "github-dark"],
+    await vi.waitFor(() => expect(callback).toHaveBeenCalled());
+    const result = callback.mock.calls[0][0];
+    expect(result.fg).toContain("#112233");
+    expect(result.fg).toContain("#eeccaa");
+    expect(light.name).toBe(name);
+    expect(dark.name).toBe(name);
+  });
+
+  it("keeps cached and streaming tokens separate for same-named themes", async () => {
+    const theme = (color: string): ThemeRegistrationAny => ({
+      name: "paper",
+      type: "light",
+      tokenColors: [{ scope: "string", settings: { foreground: color } }],
     });
-
-    // The highlight call exercises getThemeName with a nameless theme object
-    // The ?? "custom" fallback is used for the cache key
-    const result = plugin.highlight({
-      code: "const x = 1;",
+    const first = theme("#117733");
+    const second = theme("#991155");
+    const source = '"one"\n';
+    const request = (
+      light: ThemeRegistrationAny,
+      streaming = false
+    ): HighlightOptions => ({
+      code: streaming ? `${source}"two"` : source,
+      isIncomplete: streaming,
       language: "javascript",
-      themes: [noNameTheme, "github-dark"],
+      themes: [light, "github-dark"],
     });
+    const highlight = (options: HighlightOptions) =>
+      new Promise<HighlightResult>((resolve) => {
+        const hit = code.highlight(options, resolve);
+        if (hit) {
+          resolve(hit);
+        }
+      });
 
-    // First call always returns null (async)
-    expect(result).toBeNull();
-
-    // Wait for async resolution or error
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
-    consoleSpy.mockRestore();
+    const original = await highlight(request(first));
+    const changed = await highlight(request(second));
+    expect(changed.tokens[0][0].htmlStyle).toMatchObject({ color: "#991155" });
+    const extended = await highlight(request(first, true));
+    expect(extended.tokens[0][0].htmlStyle).toMatchObject({ color: "#117733" });
+    expect(extended.tokens[1][0].htmlStyle).toMatchObject({ color: "#117733" });
+    expect(code.highlight(request(first))).toBe(original);
+    expect(first.tokenColors).toHaveLength(1);
   });
 
   it("should highlight code with custom theme objects", async () => {

@@ -8,14 +8,13 @@ import {
   lazy,
   type MouseEvent,
   memo,
+  type ReactElement,
   type ReactNode,
   Suspense,
   useCallback,
   useContext,
   useState,
 } from "react";
-// BundledLanguage type removed - we now support any language string
-import { type ControlsConfig, StreamdownContext } from "../index";
 import { useIsCodeFenceIncomplete } from "./block-incomplete-context";
 import { CodeBlock } from "./code-block";
 import { CodeBlockCopyButton } from "./code-block/copy-button";
@@ -30,6 +29,8 @@ import { MermaidFullscreenButton } from "./mermaid/fullscreen-button";
 import { useCustomRenderer, useMermaidPlugin } from "./plugin-context";
 import { useCn } from "./prefix-context";
 import { RawCodeBlock } from "./raw-code-block";
+// BundledLanguage type removed - we now support any language string
+import { type ControlsConfig, StreamdownContext } from "./streamdown-context";
 import { Table } from "./table";
 
 const START_LINE_PATTERN = /startLine=(\d+)/;
@@ -375,6 +376,7 @@ const LinkComponent = ({
             "wrap-anywhere appearance-none text-start font-medium text-primary underline",
             className
           )}
+          data-href={href}
           data-incomplete={isIncomplete}
           data-streamdown="link"
           onClick={handleClick}
@@ -953,6 +955,7 @@ const CodeComponent = ({
             className
           )}
           data-streamdown="mermaid-block"
+          dir="ltr"
         >
           <div
             className={cn(
@@ -1102,6 +1105,12 @@ const MemoParagraph = memo<ParagraphProps>(
 
       // Image: renders as <div>, cannot be nested in <p>
       if (tagName === "img") {
+        // The <p> would have carried the block's dir, so forward it to the
+        // image instead of dropping it when the wrapper is unwrapped.
+        const image = validChildren[0] as ReactElement<{ dir?: string }>;
+        if (props.dir && !image.props.dir) {
+          return <>{cloneElement(image, { dir: props.dir })}</>;
+        }
         return <>{children}</>;
       }
 
@@ -1143,12 +1152,17 @@ export const components: Options["components"] = {
   blockquote: MemoBlockquote,
   code: MemoCode,
   img: MemoImg,
-  pre: ({ children }) => {
-    if (isValidElement(children)) {
-      return cloneElement(children, { "data-block": "true" });
-    }
-    return children;
-  },
+  // The wrapper carries the animate plugin's fade for the whole code block.
+  // Props can't move onto the child: CodeBlock forwards them to its body, which
+  // Suspense swaps when highlighting resolves, and Mermaid/custom renderers drop
+  // them. It is always rendered so toggling animation doesn't remount the block.
+  pre: ({ children, node: _node, ref: _ref, ...props }) => (
+    <div {...(props as HTMLAttributes<HTMLDivElement>)}>
+      {isValidElement(children)
+        ? cloneElement(children, { "data-block": "true" })
+        : children}
+    </div>
+  ),
   sup: MemoSup,
   sub: MemoSub,
   p: MemoParagraph,

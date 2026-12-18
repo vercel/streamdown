@@ -18,6 +18,7 @@ import { holdPendingInlineMarkers } from "./pending-inline-markers";
 import { clearScanCache, getScan, inMathAt, isEscaped, REGION } from "./scan";
 import { handleIncompleteSetextHeading } from "./setext-heading-handler";
 import { handleSingleTildeEscape } from "./single-tilde-handler";
+import { findMatchingOpeningBracket } from "./utils";
 
 // biome-ignore lint/performance/noBarrelFile: "Re-exports utility functions for public API convenience"
 export {
@@ -53,6 +54,12 @@ export interface RemendOptions {
   bold?: boolean | undefined;
   /** Complete bold-italic formatting (e.g., `***text` → `***text***`) */
   boldItalic?: boolean | undefined;
+  /**
+   * End bare URLs at CJK punctuation when matching emphasis around them
+   * (e.g., the `**` in `**https://example.com/**、` closes the bold), matching
+   * `@streamdown/cjk`. Defaults to `false` — plain GFM links past it.
+   */
+  cjkAutolinkBoundary?: boolean | undefined;
   /** Escape > as comparison operators in list items (e.g., `- > 25` → `- \> 25`) */
   comparisonOperators?: boolean | undefined;
   /** Custom handlers to extend remend */
@@ -128,7 +135,10 @@ const PRIORITY = {
 // Built-in handlers with their option keys and priorities
 const builtInHandlers: Array<{
   handler: RemendHandler;
-  optionKey: keyof Omit<RemendOptions, "handlers" | "linkMode">;
+  optionKey: keyof Omit<
+    RemendOptions,
+    "cjkAutolinkBoundary" | "handlers" | "linkMode"
+  >;
   earlyReturn?: (result: string) => boolean;
 }> = [
   {
@@ -208,22 +218,82 @@ const builtInHandlers: Array<{
   },
 ];
 
+// Emphasis opened before an incomplete link wraps the link, so it still needs
+// closers after the placeholder. Delimiters inside the link text can't pair
+// with ones outside it, so the emphasis handler sees the link with its text
+// replaced by "x".
+const closeEmphasisAroundTrailingLink = (
+  output: string,
+  emphasisFlags: EmphasisFlags,
+  options?: RemendOptions
+): string => {
+  // A code span or math left open in the link text would swallow the closers
+  // and the placeholder on the next heal
+  const scan = getScan(output);
+  if (
+    scan.openSpan ||
+    inMathAt(scan, output.length - 1, emphasisFlags.inlineMath)
+  ) {
+    return output;
+  }
+  // The katex handlers run after the emphasis one and append their closers at
+  // the end of the text. These closers would then come before them, and every
+  // heal after that would add another set, so leave the math to them.
+  if (
+    (isEnabled(options?.katex) &&
+      handleIncompleteBlockKatex(output) !== output) ||
+    (isOptedIn(options?.inlineKatex) &&
+      handleIncompleteInlineKatex(output) !== output)
+  ) {
+    return output;
+  }
+  const placeholder = output.endsWith(`](${INCOMPLETE_IMAGE_PLACEHOLDER})`)
+    ? INCOMPLETE_IMAGE_PLACEHOLDER
+    : "streamdown:incomplete-link";
+  const closeIndex = output.length - placeholder.length - 3;
+  const openIndex = findMatchingOpeningBracket(output, closeIndex);
+  if (openIndex === -1) {
+    return output;
+  }
+  const masked = `${output.slice(0, openIndex + 1)}x${output.slice(closeIndex)}`;
+  const closed = handleIncompleteEmphasis(masked, emphasisFlags);
+  const closers = closed.startsWith(masked) ? closed.slice(masked.length) : "";
+  if (closers === "") {
+    return output;
+  }
+  // An escaped or nested bracket in the link text makes the emphasis handler
+  // read it differently than the mask does, so keep the closers only when it
+  // agrees that nothing else in there is still open
+  const healed = output + closers;
+  return handleIncompleteEmphasis(healed, emphasisFlags) === healed
+    ? healed
+    : output;
+};
+
 // Also enable links handler when images option is enabled
 const getEnabledBuiltInHandlers = (
   options?: RemendOptions
 ): Array<{
   handler: RemendHandler;
   earlyReturn?: (result: string) => boolean;
+  finish?: (result: string) => string;
 }> => {
   const linkMode: LinkMode = options?.linkMode ?? "protocol";
   const emphasisFlags: EmphasisFlags = {
     bold: isEnabled(options?.bold),
     boldItalic: isEnabled(options?.boldItalic),
+    cjkAutolinkBoundary: isOptedIn(options?.cjkAutolinkBoundary),
     inlineCode: isEnabled(options?.inlineCode),
     inlineMath: isOptedIn(options?.inlineKatex),
     italic: isEnabled(options?.italic),
     strikethrough: isEnabled(options?.strikethrough),
   };
+
+  const hasEmphasis =
+    emphasisFlags.bold ||
+    emphasisFlags.boldItalic ||
+    emphasisFlags.italic ||
+    emphasisFlags.strikethrough;
 
   return builtInHandlers
     .filter(({ handler, optionKey }) => {
@@ -233,12 +303,7 @@ const getEnabledBuiltInHandlers = (
       }
       // Special case: emphasis is enabled by any of its options
       if (handler.name === "emphasis") {
-        return (
-          emphasisFlags.bold ||
-          emphasisFlags.boldItalic ||
-          emphasisFlags.italic ||
-          emphasisFlags.strikethrough
-        );
+        return hasEmphasis;
       }
       // Special case: inlineKatex is opt-in (defaults to false, unlike other options)
       if (handler.name === "inlineKatex") {
@@ -261,6 +326,10 @@ const getEnabledBuiltInHandlers = (
           },
           // Only use early return for protocol mode (text-only won't end with the marker)
           earlyReturn: linkMode === "protocol" ? earlyReturn : undefined,
+          finish: hasEmphasis
+            ? (result: string) =>
+                closeEmphasisAroundTrailingLink(result, emphasisFlags, options)
+            : undefined,
         };
       }
       // Special case: wrap emphasis handler to pass its options
@@ -307,6 +376,7 @@ const remend = (text: string, options?: RemendOptions): string => {
   const customHandlers = (options?.handlers ?? []).map((h) => ({
     handler: { ...h, priority: h.priority ?? PRIORITY.DEFAULT },
     earlyReturn: undefined,
+    finish: undefined,
   }));
 
   // Merge and sort by priority
@@ -318,12 +388,12 @@ const remend = (text: string, options?: RemendOptions): string => {
   const runHandlers = (input: string): string => {
     let output = input;
     // Execute handlers in priority order
-    for (const { handler, earlyReturn } of allHandlers) {
+    for (const { handler, earlyReturn, finish } of allHandlers) {
       output = handler.handle(output);
 
       // Check for early return condition (e.g., incomplete link marker)
       if (earlyReturn?.(output)) {
-        return output;
+        return finish ? finish(output) : output;
       }
     }
 

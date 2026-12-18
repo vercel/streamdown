@@ -8,6 +8,52 @@ const RTL_PATTERN = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 
 const LETTER_PATTERN = /\p{L}/u;
 
+const FENCE_MARKERS = ["```", "~~~"] as const;
+const FENCE_LENGTH = 3;
+
+/**
+ * Remove fenced code (```...``` or ~~~...~~~, closed by the same marker).
+ * Same result as `text.replace(/(```|~~~)[\s\S]*?\1/g, "")`, but written as
+ * a single forward scan so the time is linear in the input length: each
+ * marker's next position is cached and only searched again after the cursor
+ * has moved past it.
+ */
+export const stripFencedCode = (text: string): string => {
+  let result = "";
+  let cursor = 0;
+  // Next position of each marker at or after `cursor`, or -1 when it does not
+  // open a closable fence anywhere later in the text.
+  const next: number[] = FENCE_MARKERS.map((marker) => text.indexOf(marker));
+
+  for (;;) {
+    let pick = -1;
+    for (let k = 0; k < FENCE_MARKERS.length; k += 1) {
+      if (next[k] !== -1 && next[k] < cursor) {
+        next[k] = text.indexOf(FENCE_MARKERS[k], cursor);
+      }
+      if (next[k] !== -1 && (pick === -1 || next[k] < next[pick])) {
+        pick = k;
+      }
+    }
+    if (pick === -1) {
+      break;
+    }
+
+    const start = next[pick];
+    const end = text.indexOf(FENCE_MARKERS[pick], start + FENCE_LENGTH);
+    if (end === -1) {
+      // Unclosed: no later occurrence of this marker can be closed either.
+      next[pick] = -1;
+      continue;
+    }
+
+    result += text.slice(cursor, start);
+    cursor = end + FENCE_LENGTH;
+  }
+
+  return result + text.slice(cursor);
+};
+
 /**
  * Detect text direction by counting strong characters in the text.
  * Ties use the first strong character, preserving intuitive behavior for
@@ -21,8 +67,7 @@ const LETTER_PATTERN = /\p{L}/u;
  * @returns "rtl" if RTL strong characters are the majority, "ltr" otherwise
  */
 export function detectTextDirection(text: string): "ltr" | "rtl" {
-  const stripped = text
-    .replace(/(```|~~~)[\s\S]*?\1/g, "") // fenced code
+  const stripped = stripFencedCode(text)
     .replace(/^#{1,6}\s+/gm, "") // headings
     .replace(/(\*{1,3}|_{1,3})/g, "") // bold/italic
     .replace(/`[^`]*`/g, "") // inline code

@@ -6,7 +6,6 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { StreamdownContext } from "../../index";
 import { CodeBlockCopyButton } from "../code-block/copy-button";
 import { getCopyCallbacks } from "../controls";
 import { useIcons } from "../icon-context";
@@ -14,6 +13,7 @@ import type { MermaidConfig } from "../plugin-types";
 import { resolvePortalTarget } from "../portal";
 import { useCn } from "../prefix-context";
 import { lockBodyScroll, unlockBodyScroll } from "../scroll-lock";
+import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
 import { useDialogFocus } from "../use-dialog-focus";
 import { Mermaid } from ".";

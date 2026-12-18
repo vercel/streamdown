@@ -1,8 +1,8 @@
 import { type ComponentProps, useContext } from "react";
-import { StreamdownContext } from "../../index";
 import { getDownloadFilename } from "../controls";
 import { useIcons } from "../icon-context";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
 import { save } from "../utils";
 import { useCodeBlockContext } from "./context";

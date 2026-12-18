@@ -1,5 +1,23 @@
 # @streamdown/cjk
 
+## 1.0.7
+
+### Patch Changes
+
+- 16f379e: Add a `singleTilde` option to `createCjkPlugin`. Set it to `false` to keep `~text~` literal while still rendering `~~text~~` as strikethrough. Streamdown applies the explicit setting to directly registered GFM plugins so they do not parse single tildes as strikethrough when disabled. Omitting the option preserves existing behavior.
+
+## 1.0.6
+
+### Patch Changes
+
+- 825735d: Raise minimum versions of runtime dependencies (`marked`, `tailwind-merge`, `decode-named-character-reference`, `mdast-util-gfm-autolink-literal`, `katex`, `mermaid`).
+
+## 1.0.5
+
+### Patch Changes
+
+- 072ce7e: Split `www.` autolinks at CJK punctuation too, so `www.example.com。谢谢` links to `http://www.example.com` and leaves `。谢谢` as text.
+
 ## 1.0.4
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "remend",
-  "version": "1.4.0",
+  "version": "1.5.2",
   "description": "Self-healing markdown. Intelligently parses and styles incomplete Markdown blocks.",
   "homepage": "https://streamdown.ai/docs/termination",
   "repository": {
@@ -33,12 +33,12 @@
     "test:ui": "vitest --ui run"
   },
   "devDependencies": {
-    "@vitest/coverage-v8": "^4.1.10",
-    "fast-check": "^4.9.0",
-    "mdast-util-from-markdown": "^2.0.3",
-    "mdast-util-gfm-strikethrough": "^2.0.0",
+    "@vitest/coverage-v8": "^4.1.12",
+    "fast-check": "^4.11.0",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-gfm-strikethrough": "^2.0.1",
     "micromark-extension-gfm-strikethrough": "^2.1.0",
     "tsup": "^8.5.1",
-    "vitest": "^5.0.0"
+    "vitest": "^5.1.1"
   }
 }
