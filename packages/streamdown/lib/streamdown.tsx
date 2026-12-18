@@ -279,6 +279,14 @@ export type StreamdownProps = Options & {
   icons?: Partial<IconMap> | undefined;
   /** Tailwind CSS prefix to prepend to all utility classes (e.g. `"tw"` produces `tw:flex` instead of `flex`). Enables Tailwind v4's `prefix()` support. Note: user-supplied `className` values are also prefixed. */
   prefix?: string | undefined;
+  /**
+   * Render without Streamdown's own Tailwind classes, for apps that style it
+   * with their own CSS. `className` values are kept, and elements keep their
+   * `data-streamdown` attributes to select them by. Highlighted code keeps its
+   * theme colors as inline styles.
+   * @default false
+   */
+  unstyled?: boolean | undefined;
   /** Show line numbers in code blocks. @default true */
   lineNumbers?: boolean | undefined;
   /**
@@ -748,6 +756,7 @@ const useStreamdown = (
     translations,
     icons: iconOverrides,
     prefix,
+    unstyled = false,
     onAnimationStart,
     onAnimationEnd,
     ...props
@@ -757,7 +766,10 @@ const useStreamdown = (
   const generatedId = useId();
   const rootAttributes = getRootAttributes(props);
 
-  const prefixedCn = useMemo(() => createCn(prefix), [prefix]);
+  const prefixedCn = useMemo(
+    () => createCn(prefix, unstyled),
+    [prefix, unstyled]
+  );
 
   // null means "first render" — distinguishes from false so we can fire
   // onAnimationStart on mount when isAnimating={true} without firing
@@ -993,6 +1005,7 @@ const useStreamdown = (
       linkSafety,
       portal,
       tableMaxHeight,
+      unstyled,
     }),
     [
       codeBlockMaxHeight,
@@ -1007,6 +1020,7 @@ const useStreamdown = (
       portal,
       plugins?.code,
       tableMaxHeight,
+      unstyled,
     ]
   );
 
@@ -1364,11 +1378,13 @@ const useStreamdown = (
               <div
                 {...rootAttributes}
                 className={prefixedCn(
-                  // Use [&>*] arbitrary variant syntax for Tailwind v3 + v4 compat (v3 lacks the *: variant)
-                  "space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
-                  caret && showCaret
-                    ? "[&>*:last-child:not([data-sd-caret-hidden])]:after:inline [&>*:last-child:not([data-sd-caret-hidden])]:after:align-baseline [&>*:last-child:not([data-sd-caret-hidden])]:after:content-[var(--streamdown-caret)]"
-                    : null,
+                  [
+                    // Use [&>*] arbitrary variant syntax for Tailwind v3 + v4 compat (v3 lacks the *: variant)
+                    "space-y-4 whitespace-normal [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+                    caret && showCaret
+                      ? "[&>*:last-child:not([data-sd-caret-hidden])]:after:inline [&>*:last-child:not([data-sd-caret-hidden])]:after:align-baseline [&>*:last-child:not([data-sd-caret-hidden])]:after:content-[var(--streamdown-caret)]"
+                      : null,
+                  ],
                   className
                 )}
                 dir={resolveRootDir(dir)}
@@ -1422,6 +1438,7 @@ const areStreamdownPropsEqual = (
   JSON.stringify(prevProps.translations) ===
     JSON.stringify(nextProps.translations) &&
   prevProps.prefix === nextProps.prefix &&
+  prevProps.unstyled === nextProps.unstyled &&
   prevProps.dir === nextProps.dir &&
   prevProps.fallbackComponent === nextProps.fallbackComponent &&
   prevProps.parseIncompleteMarkdown === nextProps.parseIncompleteMarkdown &&

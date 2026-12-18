@@ -1,5 +1,6 @@
 import {
   type ComponentProps,
+  type CSSProperties,
   useContext,
   useEffect,
   useRef,
@@ -10,6 +11,19 @@ import { useCn } from "../prefix-context";
 import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
 import { useCodeBlockContext } from "./context";
+
+// Tailwind's sr-only as an inline style, for the unstyled prop.
+const visuallyHidden: CSSProperties = {
+  position: "absolute",
+  width: 1,
+  height: 1,
+  padding: 0,
+  margin: -1,
+  overflow: "hidden",
+  clipPath: "inset(50%)",
+  whiteSpace: "nowrap",
+  borderWidth: 0,
+};
 
 export type CodeBlockCopyButtonProps = ComponentProps<"button"> & {
   onCopy?: () => void;
@@ -30,7 +44,7 @@ export const CodeBlockCopyButton = ({
   const [isCopied, setIsCopied] = useState(false);
   const timeoutRef = useRef(0);
   const { code: contextCode } = useCodeBlockContext();
-  const { isAnimating } = useContext(StreamdownContext);
+  const { isAnimating, unstyled } = useContext(StreamdownContext);
   const t = useTranslations();
   const code = propCode ?? contextCode;
 
@@ -83,7 +97,11 @@ export const CodeBlockCopyButton = ({
         {children ?? <Icon aria-hidden="true" size={14} />}
       </button>
       {isCopied && (
-        <output aria-live="polite" className="sr-only">
+        <output
+          aria-live="polite"
+          className={cn("sr-only")}
+          style={unstyled ? visuallyHidden : undefined}
+        >
           {t.copied}
         </output>
       )}

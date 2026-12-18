@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -8,6 +9,7 @@ import {
 } from "react";
 import { useIcons } from "../icon-context";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
 
 interface PanZoomProps {
@@ -183,6 +185,7 @@ export const PanZoom = ({
 }: PanZoomProps) => {
   const { RotateCcwIcon, ZoomInIcon, ZoomOutIcon } = useIcons();
   const cn = useCn();
+  const { unstyled } = useContext(StreamdownContext);
   const t = useTranslations();
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -401,22 +404,26 @@ export const PanZoom = ({
   return (
     <div
       className={cn(
-        "relative flex flex-col",
-        fullscreen ? "h-full w-full" : "min-h-28 w-full",
+        [
+          "relative flex flex-col",
+          fullscreen ? "h-full w-full" : "min-h-28 w-full",
+        ],
         className
       )}
       ref={containerRef}
       style={{
         cursor: isPanning ? "grabbing" : "grab",
+        // Unstyled has no class to clip the panned and zoomed diagram.
+        overflow: unstyled ? "hidden" : undefined,
         ...viewportStyle,
       }}
     >
       {showControls ? (
         <div
-          className={cn(
+          className={cn([
             "absolute z-10 flex flex-col gap-1 rounded-md border border-border bg-background/80 p-1 supports-[backdrop-filter]:bg-background/70 supports-[backdrop-filter]:backdrop-blur-sm",
-            fullscreen ? "start-4 bottom-4" : "start-2 bottom-2"
-          )}
+            fullscreen ? "start-4 bottom-4" : "start-2 bottom-2",
+          ])}
         >
           <button
             aria-label={t.zoomIn}

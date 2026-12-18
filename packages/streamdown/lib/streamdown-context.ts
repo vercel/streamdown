@@ -86,6 +86,8 @@ export interface StreamdownContextType {
   shikiTheme: [ThemeInput, ThemeInput];
   /** Max height for tables. @default 300 */
   tableMaxHeight: number | string;
+  /** Render without Streamdown's own Tailwind classes. @default false */
+  unstyled?: boolean | undefined;
 }
 
 export const defaultShikiTheme: [ThemeInput, ThemeInput] = [
