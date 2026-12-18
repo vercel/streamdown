@@ -1,5 +1,9 @@
 import type { DiagramPlugin, MermaidConfig } from "../plugin-types";
-import { createUrlResolver, type UrlPolicy } from "./harden";
+import {
+  createRenderResolvers,
+  createUrlResolver,
+  type UrlPolicy,
+} from "./harden";
 import { sanitizeMermaidSource } from "./sanitize-source";
 import { sanitizeMermaidSvg } from "./sanitize-svg";
 
@@ -32,10 +36,14 @@ export const renderMermaidSvg = async ({
   urlPolicy,
 }: RenderOptions): Promise<string> => {
   const mermaid = plugin.getMermaid(config);
-  const resolver = urlPolicy ? createUrlResolver(urlPolicy) : undefined;
-  const source = resolver ? sanitizeMermaidSource(chart, resolver) : chart;
+  const resolvers = urlPolicy
+    ? createRenderResolvers(createUrlResolver(urlPolicy))
+    : undefined;
+  const source = resolvers
+    ? sanitizeMermaidSource(chart, resolvers.source)
+    : chart;
 
   const { svg } = await mermaid.render(createRenderId(chart), source);
 
-  return resolver && svg ? sanitizeMermaidSvg(svg, resolver) : svg;
+  return resolvers && svg ? sanitizeMermaidSvg(svg, resolvers.svg) : svg;
 };

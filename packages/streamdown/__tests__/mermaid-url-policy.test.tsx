@@ -299,6 +299,53 @@ describe("createUrlResolver", () => {
       );
       expect(transforming.css("a:url(#local)")).toBe("a:url(#local)");
     });
+
+    const proxy = (url: string) =>
+      url.includes("attacker")
+        ? null
+        : `https://proxy.example/?u=${encodeURIComponent(url)}`;
+    const obfuscated = [
+      '@import "https://attacker.example/a.css";a{color:red}',
+      "@import url(https://attacker.example/a.css);a{color:red}",
+      "a{background:\\75 rl(https://attacker.example/a.png)}",
+      'a{background:image-set("https://attacker.example/a.png" 1x)}',
+      'a{background:-webkit-image-set("https://attacker.example/a.png" 1x)}',
+      'a{background:image("https://attacker.example/a.png")}',
+      'a{background:src("https://attacker.example/a.png")}',
+      "a{background:url(/*x*/https://attacker.example/a.png)}",
+      "a{background:cross-fade(url(https://attacker.example/a.png), red 50%)}",
+    ];
+
+    it.each([
+      [
+        "urlTransform alone",
+        createUrlResolver({ hardenOptions: [], urlTransform: proxy }),
+      ],
+      [
+        "a permissive rehype-harden and urlTransform",
+        resolverFor(
+          {
+            allowedImagePrefixes: ["*"],
+            allowedLinkPrefixes: ["*"],
+            allowedProtocols: ["*"],
+          },
+          proxy
+        ),
+      ],
+    ])("applies urlTransform to every URL in CSS with %s", (_name, css) => {
+      for (const text of obfuscated) {
+        const result = css.css(text);
+        expect(result).not.toContain("attacker");
+        expect(result).not.toContain("@import");
+      }
+      expect(
+        css.css('a{background:image-set("https://cdn.example.com/a.png" 1x)}')
+      ).toContain(
+        "url(https://proxy.example/?u=https%3A%2F%2Fcdn.example.com%2Fa.png)"
+      );
+      expect(css.css("a{fill:url(#grad)}")).toBe("a{fill:url(#grad)}");
+      expect(css.css("a{fill:#f00}")).toBe("a{fill:#f00}");
+    });
   });
 });
 

@@ -1,5 +1,5 @@
 import { decodeEntities, decodeFully, unescapeYamlString } from "./decode";
-import type { UrlResolver } from "./harden";
+import { PRESENTATION_ATTRIBUTES, type UrlResolver } from "./harden";
 
 // Mermaid measures a diagram in a temporary element inside `document.body`, so
 // an image, stylesheet or other subresource in the finished SVG is requested
@@ -308,7 +308,9 @@ const sanitizeShapeData = (
     const bodyStart = start + SHAPE_METADATA_START.length;
     const end = findShapeMetadataEnd(source, bodyStart);
     if (end === -1) {
-      break;
+      // An unfinished block must not hide a later one: keep looking
+      start = source.indexOf(SHAPE_METADATA_START, bodyStart);
+      continue;
     }
     const metadata = source.slice(bodyStart, end);
     const sanitized = sanitizeShapeMetadata(metadata, resolver, sanitizeLabel);
@@ -334,7 +336,8 @@ const TAG_START_REGEX = /[a-z]/i;
 const TAG_NAME_END_REGEX = /[\s/>]/;
 const ATTRIBUTE_NAME_END_REGEX = /[\s/>=]/;
 const UNQUOTED_VALUE_END_REGEX = /[\s>]/;
-const SAFE_REWRITE_REGEX = /^[^\s"'<>`&]+$/;
+const SAFE_REWRITE_REGEX = /^[^\s"'<>`]+$/;
+const AMPERSAND_REGEX = /&/g;
 const MERMAID_ENTITY_REGEX = /#\w+;/;
 const SRCSET_URL_REGEX = /\S+/;
 
@@ -349,6 +352,7 @@ const URL_ATTRIBUTES = new Set([
 const SRCSET_ATTRIBUTES = new Set(["srcset", "imagesrcset"]);
 const LINK_TAGS = new Set(["a", "area"]);
 const IMAGE_TAGS = new Set(["img", "image", "feimage", "picture", "source"]);
+const CSS_ATTRIBUTES = new Set<string>(["style", ...PRESENTATION_ATTRIBUTES]);
 
 interface Attribute {
   end: number;
@@ -517,7 +521,7 @@ const checkUrlAttribute = (
   return url !== null &&
     SAFE_REWRITE_REGEX.test(url) &&
     !MERMAID_ENTITY_REGEX.test(url)
-    ? { type: "rewrite", value: url }
+    ? { type: "rewrite", value: url.replace(AMPERSAND_REGEX, "&amp;") }
     : BLOCK;
 };
 
@@ -574,7 +578,8 @@ const sanitizeStartTag = (
 ): string | null => {
   const edits: { end: number; start: number; text: string }[] = [];
   for (const attribute of tag.attributes) {
-    if (attribute.name === "style") {
+    // `style` and SVG presentation attributes (`mask`, `fill`, ...) take CSS
+    if (CSS_ATTRIBUTES.has(attribute.name)) {
       if (isUnsafeCss(attribute.value, resolver)) {
         edits.push({ start: attribute.start, end: attribute.end, text: "" });
       }
@@ -610,6 +615,27 @@ const sanitizeStartTag = (
   return text + source.slice(cursor, tag.end);
 };
 
+/**
+ * End of a `<style>` element whose content requests a disallowed URL, so the
+ * whole element can be removed, or `null` when it is safe.
+ */
+const findUnsafeStyleEnd = (
+  source: string,
+  tag: StartTag,
+  resolver: UrlResolver
+): number | null => {
+  if (tag.name !== "style" || !tag.terminated) {
+    return null;
+  }
+  const close = source.toLowerCase().indexOf("</style", tag.end);
+  const contentEnd = close === -1 ? source.length : close;
+  if (!isUnsafeCss(source.slice(tag.end, contentEnd), resolver)) {
+    return null;
+  }
+  const closeEnd = source.indexOf(">", contentEnd);
+  return closeEnd === -1 ? source.length : closeEnd + 1;
+};
+
 const sanitizeTags = (source: string, resolver: UrlResolver): string => {
   let result = "";
   let cursor = 0;
@@ -620,17 +646,20 @@ const sanitizeTags = (source: string, resolver: UrlResolver): string => {
       continue;
     }
     const tag = parseStartTag(source, index);
-    let end = tag.end;
-    let replacement = sanitizeStartTag(source, tag, resolver);
-    if (tag.name === "style" && tag.terminated) {
-      const close = source.toLowerCase().indexOf("</style", tag.end);
-      const contentEnd = close === -1 ? source.length : close;
-      if (isUnsafeCss(source.slice(tag.end, contentEnd), resolver)) {
-        const closeEnd = source.indexOf(">", contentEnd);
-        end = closeEnd === -1 ? source.length : closeEnd + 1;
-        replacement = "";
-      }
+    // A quoted value or an unfinished tag can run on into later labels, which
+    // a browser parses separately, so a `<` inside it may start a real tag
+    // there. Make this tag inert and check that `<` on its own.
+    const inner = source.indexOf("<", index + 1);
+    if (inner !== -1 && inner < tag.end) {
+      result += `${source.slice(cursor, index)}#lt;`;
+      cursor = index + 1;
+      index = inner;
+      continue;
     }
+    const styleEnd = findUnsafeStyleEnd(source, tag, resolver);
+    const end = styleEnd ?? tag.end;
+    const replacement =
+      styleEnd === null ? sanitizeStartTag(source, tag, resolver) : "";
     if (replacement !== null) {
       result += source.slice(cursor, index) + replacement;
       cursor = end;
@@ -639,6 +668,15 @@ const sanitizeTags = (source: string, resolver: UrlResolver): string => {
   }
   return result + source.slice(cursor);
 };
+
+// Mermaid drops comment lines before it parses a diagram. They are dropped
+// here first too, so a quote or brace in a comment cannot change how the
+// lines after it are read.
+const LINE_ENDING_REGEX = /\r\n?/g;
+const COMMENT_LINE_REGEX = /^\s*%%(?!\{)[^\n]+\n?/gm;
+
+const removeComments = (source: string): string =>
+  source.replace(LINE_ENDING_REGEX, "\n").replace(COMMENT_LINE_REGEX, "");
 
 /**
  * Remove or rewrite every URL in diagram source that the policy disallows, so
@@ -652,7 +690,7 @@ export const sanitizeMermaidSource = (
   const sanitizeLabel = (text: string) => sanitizeTags(text, resolver);
   return sanitizeTags(
     sanitizeShapeData(
-      removeUnsafeCssUnits(source, resolver),
+      removeUnsafeCssUnits(removeComments(source), resolver),
       resolver,
       sanitizeLabel
     ),

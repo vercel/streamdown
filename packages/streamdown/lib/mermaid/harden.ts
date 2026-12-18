@@ -56,6 +56,23 @@ export const getUrlPolicy = (
 export const getUrlPolicyKey = (policy: UrlPolicy | undefined): string =>
   policy ? JSON.stringify(policy.hardenOptions) : "";
 
+/** SVG presentation attributes whose CSS value can reference a resource. */
+export const PRESENTATION_ATTRIBUTES = [
+  "fill",
+  "stroke",
+  "clip-path",
+  "mask",
+  "mask-image",
+  "filter",
+  "marker",
+  "marker-start",
+  "marker-mid",
+  "marker-end",
+  "cursor",
+  "shape-outside",
+  "offset-path",
+] as const;
+
 export interface UrlResolver {
   /**
    * Sanitize CSS text. Disallowed `url(...)`, `@import` and similar are
@@ -81,6 +98,14 @@ const KIND_ELEMENT: Record<UrlKind, { key: string; tagName: string }> = {
 const UNSAFE_CSS_URL_REGEX = /["'()\\\s]/;
 const CSS_URL_TOKEN_REGEX =
   /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)/gi;
+
+// Allows every URL; used only for how `rehype-harden` rewrites CSS
+const NORMALIZE_CSS_OPTIONS: HardenOptions = {
+  allowedImagePrefixes: ["*"],
+  allowedLinkPrefixes: ["*"],
+  allowedProtocols: ["*"],
+  allowDataImages: true,
+};
 
 const syntheticElement = (tagName: string, properties: Element["properties"]) =>
   ({ type: "element", tagName, properties, children: [] }) as Element;
@@ -147,11 +172,20 @@ export const createUrlResolver = (policy: UrlPolicy): UrlResolver => {
     return resolved;
   };
 
+  // `urlTransform` is only applied to plain `url(...)` tokens. `rehype-harden`
+  // rewrites every other way to reference a URL in CSS (escapes, comments,
+  // `@import`, `image-set()`, `src()`, ...) into those tokens or removes it,
+  // so CSS always goes through it at least once when URLs are transformed.
+  const cssTransforms =
+    transforms.length === 0 && urlTransform
+      ? [harden(NORMALIZE_CSS_OPTIONS)]
+      : transforms;
+
   // `rehype-harden` keeps local `url(#id)` references in SVG presentation
   // attributes, so CSS is checked as the value of one (`mask`).
   const hardenCss = (css: string): string => {
     let current = css;
-    for (const transform of transforms) {
+    for (const transform of cssTransforms) {
       const element = runHarden(
         transform,
         syntheticElement("g", { mask: current })
@@ -190,6 +224,34 @@ export const createUrlResolver = (policy: UrlPolicy): UrlResolver => {
     css: (css) => {
       const hardened = hardenCss(css);
       return hardened && transformCssUrls(hardened);
+    },
+  };
+};
+
+/**
+ * Resolvers for one render: one for the diagram source and one for the SVG
+ * Mermaid makes from it. Image URLs rewritten in the source are already the
+ * result of the policy, so the SVG check accepts them as they are instead of
+ * checking them (and rewriting them with `urlTransform`) a second time.
+ */
+export const createRenderResolvers = (
+  resolver: UrlResolver
+): { source: UrlResolver; svg: UrlResolver } => {
+  const rewritten = new Set<string>();
+  return {
+    source: {
+      ...resolver,
+      image: (url) => {
+        const resolved = resolver.image(url);
+        if (resolved !== null && resolved !== url) {
+          rewritten.add(resolved);
+        }
+        return resolved;
+      },
+    },
+    svg: {
+      ...resolver,
+      image: (url) => (rewritten.has(url) ? url : resolver.image(url)),
     },
   };
 };

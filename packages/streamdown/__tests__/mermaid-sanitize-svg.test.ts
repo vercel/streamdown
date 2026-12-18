@@ -391,6 +391,43 @@ describe("sanitizeMermaidSvg", () => {
     });
   });
 
+  describe("urlTransform", () => {
+    const proxy = (url: string) =>
+      url.includes("attacker")
+        ? null
+        : `https://proxy.example/?u=${encodeURIComponent(url)}`;
+
+    it.each([
+      ["without rehype-harden", undefined],
+      ["with a permissive rehype-harden", PERMISSIVE],
+    ])("sanitizes every form of URL in CSS %s", (_name, options) => {
+      const policy = getUrlPolicy(
+        options ? [[harden, options]] : undefined,
+        proxy
+      );
+      if (!policy) {
+        throw new Error("expected a policy");
+      }
+      const resolver = createUrlResolver(policy);
+      const css = [
+        `@import "${ATTACKER}";`,
+        `.a{background:\\75 rl(${ATTACKER})}`,
+        `.b{background:image-set("${ATTACKER}" 1x)}`,
+        `.c{background:url(/*x*/${ATTACKER})}`,
+        ".d{fill:url(#grad)}",
+      ].join("");
+      const output = sanitizeMermaidSvg(
+        svgOf(
+          `<style>${css}</style><foreignObject><span style='background:image-set("${ATTACKER}" 1x)'>x</span></foreignObject><path mask="\\75 rl(${ATTACKER})"/>`
+        ),
+        resolver
+      );
+      expect(output).not.toContain("attacker");
+      expect(output).not.toContain("@import");
+      expect(output).toContain(".d{fill:url(#grad)}");
+    });
+  });
+
   describe("policy", () => {
     it("changes nothing under a permissive policy", () => {
       const svg = svgOf(

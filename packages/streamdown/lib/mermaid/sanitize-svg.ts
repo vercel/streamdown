@@ -1,4 +1,4 @@
-import type { UrlResolver } from "./harden";
+import { PRESENTATION_ATTRIBUTES, type UrlResolver } from "./harden";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
@@ -10,21 +10,6 @@ const NONE_REGEX = /\bnone\b/i;
 const WHITESPACE_REGEX = /\s/;
 const TRAILING_COMMAS_REGEX = /,+$/;
 
-const PRESENTATION_ATTRIBUTES = [
-  "fill",
-  "stroke",
-  "clip-path",
-  "mask",
-  "mask-image",
-  "filter",
-  "marker",
-  "marker-start",
-  "marker-mid",
-  "marker-end",
-  "cursor",
-  "shape-outside",
-  "offset-path",
-];
 const URL_ATTRIBUTES = ["src", "poster", "background", "lowsrc", "dynsrc"];
 const SRCSET_ATTRIBUTES = ["srcset", "imagesrcset"];
 // Elements that only exist to load a resource; they are removed when blocked

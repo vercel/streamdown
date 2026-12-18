@@ -299,6 +299,134 @@ describe("Mermaid diagrams follow the URL restrictions of Streamdown", () => {
     TIMEOUT
   );
 
+  describe("with a urlTransform that rewrites URLs", () => {
+    const EDGE_IMAGE = "https://edge.example.com/chart.png";
+    const toEdge = (url: string) =>
+      url.replace("cdn.example.com", "edge.example.com");
+    const proxy = (url: string) =>
+      `https://proxy.example/?u=${encodeURIComponent(url)}&w=100`;
+    const PROXIED = proxy(CDN_IMAGE);
+
+    const renderWith = async (
+      chart: string,
+      options: object,
+      urlTransform: (url: string) => string
+    ) => {
+      const plugin = createMermaidPlugin();
+      const view = render(
+        <Streamdown
+          mode="static"
+          plugins={{ mermaid: plugin }}
+          rehypePlugins={pluginsWith(options) as never}
+          urlTransform={urlTransform}
+        >
+          {fence(chart)}
+        </Streamdown>
+      );
+      await waitFor(() => expect(mermaidSvg(view.container)).not.toBeNull(), {
+        timeout: TIMEOUT,
+      });
+      return view;
+    };
+
+    it(
+      "renders an allowed image shape rewritten to another origin",
+      async () => {
+        const { container } = await renderWith(
+          diagrams.allowedImage,
+          restricted,
+          toEdge
+        );
+
+        expect(container.querySelector("image")?.getAttribute("href")).toBe(
+          EDGE_IMAGE
+        );
+        expect(tracker.read()).not.toContain(CDN_IMAGE);
+      },
+      TIMEOUT
+    );
+
+    it(
+      "renders an allowed label image rewritten to another origin",
+      async () => {
+        const { container } = await renderWith(
+          `flowchart TD\n  A["<img src='${CDN_IMAGE}'>"] --> B[Done]`,
+          restricted,
+          toEdge
+        );
+
+        expect(container.querySelector("img")?.getAttribute("src")).toBe(
+          EDGE_IMAGE
+        );
+        expect(container.textContent).not.toContain("Image blocked");
+      },
+      TIMEOUT
+    );
+
+    it(
+      "rewrites an image shape through a proxy only once",
+      async () => {
+        const { container } = await renderWith(
+          diagrams.allowedImage,
+          permissive,
+          proxy
+        );
+
+        expect(container.querySelector("image")?.getAttribute("href")).toBe(
+          PROXIED
+        );
+        expect(tracker.read()).not.toContain("proxy.example%2F");
+      },
+      TIMEOUT
+    );
+
+    it(
+      "rewrites a label image through a proxy only once",
+      async () => {
+        const { container } = await renderWith(
+          `flowchart TD\n  A["<img src='${CDN_IMAGE}'>"] --> B[Done]`,
+          permissive,
+          proxy
+        );
+
+        expect(container.querySelector("img")?.getAttribute("src")).toBe(
+          PROXIED
+        );
+        expect(tracker.read()).not.toContain("proxy.example%2F");
+      },
+      TIMEOUT
+    );
+  });
+
+  it.each([
+    [
+      "a quote in a comment",
+      `flowchart TD\n  %% <x a='\n  A["<img src=${SECRET}>'"] --> B[Done]`,
+    ],
+    [
+      "a quote in an earlier label",
+      `flowchart TD\n  A["<x a='"] --> B["<img src=${SECRET}>'"]\n  B --> C[Done]`,
+    ],
+    [
+      "an unfinished shape in a comment",
+      `%% @{ "\nflowchart TD\n  A@{ img: "${SECRET}", label: "Chart" }\n  A --> B[Done]`,
+    ],
+    [
+      "an SVG presentation attribute",
+      `flowchart TD\n  A["<svg width='10' height='10'><rect width='10' height='10' mask='url(${SECRET})'/></svg>"] --> B[Done]`,
+    ],
+  ])(
+    "never requests a disallowed URL hidden behind %s",
+    async (_name, chart) => {
+      const { container } = await renderDiagram(chart);
+
+      expect(tracker.read()).not.toContain("attacker.example");
+      expect(container.innerHTML).not.toContain("attacker.example");
+      expect(container.textContent).toContain("Done");
+    },
+    TIMEOUT
+  );
+
   it(
     "applies the restrictions in fullscreen",
     async () => {

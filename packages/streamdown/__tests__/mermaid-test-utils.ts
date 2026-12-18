@@ -8,6 +8,16 @@ const REQUEST_ATTRIBUTES = new Set([
   "poster",
   "data",
   "style",
+  // SVG presentation attributes that can take url(...)
+  "fill",
+  "stroke",
+  "clip-path",
+  "mask",
+  "filter",
+  "marker-start",
+  "marker-mid",
+  "marker-end",
+  "cursor",
 ]);
 
 /**
