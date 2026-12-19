@@ -712,8 +712,10 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
   // from the punctuation, so that output, minus the space, is the expectation
   it.each([
     "日本語版は **https://example.com/**、英語版は別ページです。",
+    "日本語版は **https://example.com/**、 英語版は別ページです。",
     "見て *https://example.com/*、次",
     "見て __https://example.com/__、次",
+    "見て _https://example.com/_、次",
     "見て ***https://example.com/***、次",
     "見て ***https://example.com/**、次",
     "見て ~~https://example.com/~~、次",
@@ -724,7 +726,20 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     "は__https://example.com/__、次",
     "foo__https://example.com/__、次",
     "見て \\*\\*https://example.com/**、次",
+    "見て \\*https://example.com/*、次",
+    "見て \\\\**https://example.com/**、次",
     "見て https://example.com/**、次",
+    "見て https://example.com/a_、次",
+    "見て https://example.com/a~、次",
+    "見て https://example.com/a.、次",
+    "見て (https://example.com/a)、次",
+    "見て https://example.com/a(b)、次",
+    "見て **https://example.com/.**、次",
+    "見て **https://example.com/**.、次",
+    "日本語版は **ここ https://example.com/**、次",
+    "見て **foo `code` https://example.com/**、次",
+    "[**https://example.com/**](https://example.com/)、次",
+    "日本語版は **[https://example.com/](https://example.com/)**、英語版",
   ])("should parse %s like GFM does with a space before the punctuation", (markdown) => {
     const boundary = CJK_COMMA_OR_FULL_STOP.exec(markdown)?.index ?? -1;
     const spaced = `${markdown.slice(0, boundary)} ${markdown.slice(boundary)}`;
@@ -743,6 +758,8 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     "https://example.com、foo__https://test.com/__、次",
     "https://example.com、***https://test.com/**、次",
     "https://example.com、、**https://test.com/a_(b_(c))**；；次",
+    "https://example.com、**https://test.com/**.、次",
+    "https://example.com、**https://test.com/.**、次",
   ])("keeps delimiters out of subsequent URL destinations in %s", (markdown) => {
     const spaced = markdown.replaceAll(/([、；。])/g, " $1");
     expect(render(markdown)).toBe(
@@ -754,6 +771,32 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     const result = render("https://example.com、\\*https://test.com/*、次");
     expect(result).toContain('link<https://test.com/>("https://test.com/")');
     expect(result).not.toContain("emphasis(");
+  });
+
+  it("strips trailing entity-like punctuation before CJK punctuation from the URL", () => {
+    expect(render("見て https://example.com/a&amp;、次")).toBe(
+      'root(paragraph("見て ",link<https://example.com/a>("https://example.com/a"),"&amp;、次"))'
+    );
+  });
+
+  it("does not open strong emphasis on intraword underscores before a bare URL", () => {
+    expect(render("foo__https://example.com/__、英語版")).toBe(
+      'root(paragraph("foo__",link<https://example.com/>("https://example.com/"),"__、英語版"))'
+    );
+  });
+
+  it("applies remark-cjk-friendly mod-3 rules to partially escaped openers", () => {
+    // Under remark-cjk-friendly, `**` before `、` is left-flanking so `1 + 2`
+    // cannot pair; when `.` intervenes after an alphanumeric, it can.
+    expect(render("見て \\**https://example.com/**、次")).toBe(
+      'root(paragraph("見て **",link<https://example.com/>("https://example.com/"),"**、次"))'
+    );
+    expect(render("見て \\**https://example.com/a**、次")).toBe(
+      'root(paragraph("見て **",link<https://example.com/a>("https://example.com/a"),"**、次"))'
+    );
+    expect(render("見て \\**https://example.com/a**.、次")).toBe(
+      'root(paragraph("見て *",emphasis(link<https://example.com/a>("https://example.com/a")),"*.、次"))'
+    );
   });
 
   it("should strike through an autolink between single tildes by default", () => {
