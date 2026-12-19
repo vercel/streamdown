@@ -153,6 +153,20 @@ describe("detectStreamingTextDirection", () => {
   it("skips HTML comments and placeholders", () => {
     expect(detectStreamingTextDirection("<!-- note -->مرحبا")).toBe("rtl");
     expect(detectStreamingTextDirection("<!---->مرحبا")).toBe("rtl");
+    expect(detectStreamingTextDirection("<!-- a --><!-- b -->مرحبا")).toBe(
+      "rtl"
+    );
+  });
+
+  it("keeps the text of an unclosed comment", () => {
+    expect(detectStreamingTextDirection("<!-- a -->مرحبا <!-- b")).toBe("rtl");
+    expect(detectStreamingTextDirection("<!-- note مرحبا")).toBe("ltr");
+  });
+
+  it("handles long runs of unclosed comments quickly", () => {
+    const start = performance.now();
+    detectStreamingTextDirection("<!--".repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   it("skips markup nested in Markdown syntax", () => {

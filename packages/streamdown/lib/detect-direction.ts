@@ -55,6 +55,26 @@ export const stripFencedCode = (text: string): string => {
 };
 
 /**
+ * Remove closed HTML comments, including `<!---->` placeholders. Written as a
+ * forward scan because a regex rescans the rest of the text at every unclosed
+ * `<!--`, taking quadratic time.
+ */
+const stripHtmlComments = (text: string): string => {
+  let result = "";
+  let cursor = 0;
+
+  for (;;) {
+    const start = text.indexOf("<!--", cursor);
+    const end = start === -1 ? -1 : text.indexOf("-->", start + 4);
+    if (end === -1) {
+      return result + text.slice(cursor);
+    }
+    result += text.slice(cursor, start);
+    cursor = end + 3;
+  }
+};
+
+/**
  * Detect text direction by counting strong characters in the text.
  * Ties use the first strong character, preserving intuitive behavior for
  * short mixed labels while allowing RTL-majority prose that starts with an
@@ -70,9 +90,8 @@ export const stripFencedCode = (text: string): string => {
  * @returns "rtl" if RTL strong characters are the majority, "ltr" otherwise
  */
 const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
-  const stripped = stripFencedCode(text)
-    .replace(/`[^`]*`/g, "") // inline code
-    .replace(/<!--[\s\S]*?-->/g, "") // HTML comments, `<!---->` placeholders
+  const withoutCode = stripFencedCode(text).replace(/`[^`]*`/g, "");
+  const stripped = stripHtmlComments(withoutCode)
     .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s(?:"[^"]*"|'[^']*'|[^"'<>])*)?>/g, "") // HTML / custom tags
     .replace(/^#{1,6}\s+/gm, "") // headings
     .replace(/(\*{1,3}|_{1,3})/g, "") // bold/italic
