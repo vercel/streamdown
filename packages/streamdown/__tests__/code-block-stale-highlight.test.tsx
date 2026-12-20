@@ -5,6 +5,7 @@ import { StreamdownContext } from "../index";
 import { HighlightedCodeBlockBody } from "../lib/code-block/highlighted-body";
 import { PluginContext } from "../lib/plugin-context";
 import type { HighlightOptions, HighlightResult } from "../lib/plugin-types";
+import { defaultShikiTheme } from "../lib/streamdown-context";
 
 const resultFor = (content: string, color: string): HighlightResult => ({
   bg: "transparent",
@@ -35,14 +36,18 @@ describe("HighlightedCodeBlockBody", () => {
       getThemes: () => ["github-light", "github-dark"],
     };
 
-    const renderBody = (code: string, isIncomplete: boolean) => (
+    const renderBody = (
+      code: string,
+      isIncomplete: boolean,
+      isAnimating = true
+    ) => (
       <PluginContext.Provider value={{ code: codePlugin as never }}>
         <StreamdownContext.Provider
           value={{
             codeBlockMaxHeight: 400,
-            shikiTheme: ["github-light", "github-dark"],
+            shikiTheme: defaultShikiTheme,
             controls: true,
-            isAnimating: true,
+            isAnimating,
             lineNumbers: true,
             mode: "streaming",
             tableMaxHeight: 300,
@@ -85,6 +90,29 @@ describe("HighlightedCodeBlockBody", () => {
 
     rerender(renderBody("return b;", false));
     expect(container.textContent).toBe("return b;");
+  });
+
+  it.each([true, false])("keeps new rows as isAnimating becomes %s", (on) => {
+    const { callbacks, highlight, renderBody } = setup();
+    const { container, rerender } = render(renderBody("const a", true, !on));
+    act(() => callbacks.get("const a")?.(resultFor("const a", "#00ff00")));
+
+    const next = "const a\nconst b";
+    const rows = () => container.querySelectorAll("code > span");
+    rerender(renderBody(next, true, on));
+    expect(rows()).toHaveLength(2);
+
+    // A second render before the callback must not bring back the old rows.
+    rerender(renderBody(next, true, on));
+    expect(Array.from(rows(), (row) => row.textContent)).toEqual([
+      "const a",
+      "const b",
+    ]);
+    expect(highlight).toHaveBeenCalledTimes(2);
+
+    act(() => callbacks.get(next)?.(resultFor(next, "#00ff00")));
+    const token = rows()[1].firstElementChild as HTMLElement;
+    expect(token.style.getPropertyValue("--sdm-c")).toBe("#00ff00");
   });
 
   it("does not insert an unstyled suffix when highlighting resolves immediately", async () => {
