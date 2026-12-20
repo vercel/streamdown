@@ -57,6 +57,27 @@ describe("Table Utils", () => {
       ]);
     });
 
+    it("keeps exports scoped to the selected table when tables are nested", () => {
+      const nested =
+        "<table><thead><tr><th>USD </th></tr></thead><tbody><tr><td>10</td></tr></tbody></table>";
+      tableElement.innerHTML = `
+        <thead><tr><th>Item</th><th>Price</th></tr></thead>
+        <tbody><tr><th scope="row">Notebook</th><td>${nested}</td></tr></tbody>
+      `;
+
+      const result = extractTableDataFromElement(tableElement);
+
+      expect(result.headers).toEqual(["Item", "Price"]);
+      expect(result.rows).toEqual([["Notebook", "USD 10"]]);
+      expect(tableDataToCSV(result)).toBe("Item,Price\nNotebook,USD 10");
+
+      const inner = tableElement.querySelector("table") as HTMLTableElement;
+      expect(extractTableDataFromElement(inner)).toEqual({
+        headers: ["USD"],
+        rows: [["10"]],
+      });
+    });
+
     it("should handle empty cells", () => {
       tableElement.innerHTML = `
         <thead>

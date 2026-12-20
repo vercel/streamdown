@@ -203,8 +203,9 @@ export const extractTableDataFromElement = (
   const rows: string[][] = [];
   const imageMap: TableImages = { headers: [], rows: [] };
 
-  // Extract headers
-  const headerCells = tableElement.querySelectorAll("thead th");
+  // Only the current table defines the exported rows and columns. Nested
+  // table content is already collected by extractCell.
+  const headerCells = tableElement.querySelectorAll(":scope > thead > tr > th");
   for (const cell of headerCells) {
     const { text, images } = extractCell(cell);
     headers.push(text);
@@ -212,12 +213,12 @@ export const extractTableDataFromElement = (
   }
 
   // Extract rows
-  const bodyRows = tableElement.querySelectorAll("tbody tr");
+  const bodyRows = tableElement.querySelectorAll(":scope > tbody > tr");
   for (const row of bodyRows) {
     const rowData: string[] = [];
     const rowImages: CellImage[][] = [];
     // Row headers (<th scope="row">) are content too, so keep them in order
-    const cells = row.querySelectorAll("th, td");
+    const cells = row.querySelectorAll(":scope > th, :scope > td");
     for (const cell of cells) {
       const { text, images } = extractCell(cell);
       rowData.push(text);
