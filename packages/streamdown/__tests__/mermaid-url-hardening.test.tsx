@@ -154,6 +154,10 @@ describe("sanitizeMermaidSource", () => {
       `A@{ img: "${CDN_IMAGE}", h: 60 }`
     );
     expect(clean(`A@{ img: ${CDN_IMAGE} }`)).toBe(`A@{ img: "${CDN_IMAGE}" }`);
+    const cdnWithImgPath = "https://cdn.example.com/img/chart.png";
+    expect(clean(`A@{ img: "${cdnWithImgPath}", h: 60 }`)).toBe(
+      `A@{ img: "${cdnWithImgPath}", h: 60 }`
+    );
     const sameOrigin = createUrlResolver({
       hardenOptions: [
         { ...restricted, allowedImagePrefixes: ["https://app.example.com"] },
@@ -211,6 +215,9 @@ describe("sanitizeMermaidSource", () => {
   it("fails closed on YAML it cannot read with certainty", () => {
     expect(clean(`A@{ label: &u "${SECRET}", img: *u }`)).toBe("A");
     expect(clean(`A@{ "i\\x6dg": "${SECRET}" }`)).toBe("A");
+    expect(clean(`A@{ x: &a "i\\x6dg"\n*a : "${SECRET}" }`)).toBe("A");
+    expect(clean(`A@{ ?\n  "i\\\nmg"\n: "${SECRET}" }`)).toBe("A");
+    expect(clean(`A@{ ? "i\\x6dg" # c\n: "${SECRET}" }`)).toBe("A");
     expect(clean(`A@{ label: "img", img: "${CDN_IMAGE}" }`)).toBe("A");
   });
 
@@ -323,6 +330,27 @@ describe("Mermaid source work limit", () => {
       urlPolicy: { hardenOptions: [restricted] },
     });
     expect(renderSvg).toHaveBeenCalledWith(expect.any(String), chart);
+  });
+
+  it("forces nested htmlLabels options to false when hardening is active", async () => {
+    const { plugin } = mockPlugin();
+    await renderMermaidSvg({
+      chart: "flowchart LR\n  A[hi]",
+      config: {
+        htmlLabels: true,
+        flowchart: { htmlLabels: true, curve: "basis" },
+        class: { htmlLabels: true },
+      },
+      plugin,
+      urlPolicy: { hardenOptions: [restricted] },
+    });
+    expect(plugin.getMermaid).toHaveBeenCalledWith(
+      expect.objectContaining({
+        htmlLabels: false,
+        flowchart: { htmlLabels: false, curve: "basis" },
+        class: { htmlLabels: false },
+      })
+    );
   });
 });
 

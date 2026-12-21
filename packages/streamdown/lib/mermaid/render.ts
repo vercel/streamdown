@@ -32,17 +32,33 @@ const MERMAID_SECURE_KEYS = [
  * key so `%%{init}%%` or frontmatter in the diagram cannot turn them back on
  * (Mermaid strips secure keys at every level, `flowchart.htmlLabels` too).
  */
-const hardenConfig = (config: MermaidConfig | undefined): MermaidConfig => ({
-  ...config,
-  htmlLabels: false,
-  secure: [
-    ...new Set([
-      ...MERMAID_SECURE_KEYS,
-      ...((config?.secure as string[] | undefined) ?? []),
-      "htmlLabels",
-    ]),
-  ],
-});
+const hardenConfig = (config: MermaidConfig | undefined): MermaidConfig => {
+  const hardened: MermaidConfig = {
+    ...config,
+    htmlLabels: false,
+    secure: [
+      ...new Set([
+        ...MERMAID_SECURE_KEYS,
+        ...((config?.secure as string[] | undefined) ?? []),
+        "htmlLabels",
+      ]),
+    ],
+  };
+  for (const [key, value] of Object.entries(hardened)) {
+    if (
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      "htmlLabels" in value
+    ) {
+      (hardened as Record<string, unknown>)[key] = {
+        ...value,
+        htmlLabels: false,
+      };
+    }
+  }
+  return hardened;
+};
 
 interface RenderOptions {
   chart: string;

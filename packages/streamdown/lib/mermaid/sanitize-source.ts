@@ -41,8 +41,10 @@ const removeUnsafeCss = (source: string): string => {
 const SHAPE_METADATA_START = "@{";
 // YAML features that could hide or alias an `img` key or value
 const UNSAFE_YAML_REGEX = /[\\&*!?|>{}[\]]|<</;
-const ESCAPED_KEY_REGEX = /"[^"\n]*\\[^"\n]*"\s*:/;
-const IMG_SUBSTRING_REGEX = /img/g;
+// YAML double-quoted escapes that can spell `i`, `m`, `g` (`\x`, `\u`, `\U`) or
+// join them across a line break (`\<newline>`). Other escapes (`\n`, `\"`, ...)
+// cannot spell `img`.
+const IMG_ESCAPE_REGEX = /\\[xuU\n]/;
 const UNSAFE_REWRITE_REGEX = /["\n]/;
 const IMG_KEY_REGEX = /(^|[\s,])(["']?)img\2\s*:\s*/g;
 const SCALAR_END_REGEX = /[,\n#]/;
@@ -99,33 +101,35 @@ const sanitizeShapeMetadata = (
   resolver: UrlResolver
 ): string | null => {
   if (!metadata.includes("img")) {
-    // An escaped quoted key could still spell `img`
-    return ESCAPED_KEY_REGEX.test(metadata) ? null : metadata;
+    // An escaped or line-continued double-quoted scalar could still spell `img`
+    // (as an implicit key, explicit `?` key, or `&`/`*` anchor alias).
+    return IMG_ESCAPE_REGEX.test(metadata) ? null : metadata;
   }
   if (UNSAFE_YAML_REGEX.test(metadata)) {
     return null;
   }
-  let entries = 0;
   let sanitized = "";
   let cursor = 0;
   IMG_KEY_REGEX.lastIndex = 0;
   let key = IMG_KEY_REGEX.exec(metadata);
   while (key) {
+    const before = metadata.slice(cursor, key.index);
+    if (before.includes("img")) {
+      return null;
+    }
     const scalar = readImageScalar(metadata, IMG_KEY_REGEX.lastIndex);
     const resolved = scalar?.url ? resolver.image(scalar.url) : null;
     if (!scalar || resolved === null || UNSAFE_REWRITE_REGEX.test(resolved)) {
       return null;
     }
-    entries += 1;
-    sanitized += `${metadata.slice(cursor, key.index)}${key[1]}img: ${JSON.stringify(resolved)}`;
+    sanitized += `${before}${key[1]}img: ${JSON.stringify(resolved)}`;
     cursor = scalar.end;
     IMG_KEY_REGEX.lastIndex = scalar.end;
     key = IMG_KEY_REGEX.exec(metadata);
   }
-  sanitized += metadata.slice(cursor);
-  // Every `img` must have been an entry we checked
-  const occurrences = metadata.match(IMG_SUBSTRING_REGEX)?.length ?? 0;
-  return entries !== occurrences ? null : sanitized;
+  const tail = metadata.slice(cursor);
+  // Every `img` outside a checked image scalar must fail closed
+  return tail.includes("img") ? null : sanitized + tail;
 };
 
 const findLastMetadataEnds = (source: string): [number, number] => {
