@@ -42,7 +42,7 @@ export const usePinnedScroll = (
 ): RefObject<HTMLDivElement | null> => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
-  const wasActiveRef = useRef(false);
+  const previousRef = useRef({ isActive: false, contentKey });
   const frameRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -61,14 +61,6 @@ export const usePinnedScroll = (
     return () => el.removeEventListener("scroll", handleScroll);
   }, [enabled]);
 
-  useEffect(() => {
-    if (isActive && !wasActiveRef.current) {
-      // New streaming session — re-engage pin
-      pinnedRef.current = true;
-    }
-    wasActiveRef.current = isActive;
-  }, [isActive]);
-
   // Reading scrollHeight forces a layout, so content that grows several times
   // within a frame pins once, in the frame's own layout, rather than once per
   // update. A pending pin survives the stream ending, so the final content
@@ -83,12 +75,18 @@ export const usePinnedScroll = (
     []
   );
 
-  // contentKey intentionally triggers re-scroll when streamed content grows
-  // biome-ignore lint/correctness/useExhaustiveDependencies: contentKey is a change detector, not a read value
   useEffect(() => {
+    const previous = previousRef.current;
+    previousRef.current = { isActive, contentKey };
+    if (isActive && !previous.isActive) {
+      pinnedRef.current = true;
+    }
+
+    // The last rows and isActive=false can arrive in a single render.
+    const finalUpdate = previous.isActive && previous.contentKey !== contentKey;
     const el = scrollRef.current;
     if (
-      !(el && enabled && isActive && pinnedRef.current) ||
+      !(el && enabled && (isActive || finalUpdate) && pinnedRef.current) ||
       frameRef.current !== null
     ) {
       return;

@@ -442,6 +442,20 @@ describe("pinned scroll frames", () => {
     expect(scrollToSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("includes new rows delivered as the stream ends", () => {
+    const { scrollToSpy, update } = renderStreamingBody();
+    vi.advanceTimersToNextFrame();
+    scrollToSpy.mockClear();
+
+    update(2, false);
+    vi.advanceTimersToNextFrame();
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+
+    update(3, false);
+    vi.advanceTimersToNextFrame();
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("skips a pending pin after the user scrolls up", () => {
     const { body, scrollToSpy, update } = renderStreamingBody();
     update(2);

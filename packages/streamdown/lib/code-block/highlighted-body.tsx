@@ -31,13 +31,22 @@ export const HighlightedCodeBlockBody = ({
   lineNumbers,
   ...rest
 }: HighlightedCodeBlockBodyProps) => {
-  const { shikiTheme } = useContext(StreamdownContext);
+  const { isAnimating, shikiTheme } = useContext(StreamdownContext);
   const codePlugin = useCodePlugin();
   const [highlight, setHighlight] = useState<{
     code: string;
     result: HighlightResult;
   }>();
   const [pending, setPending] = useState(false);
+  const [wasAnimating, setWasAnimating] = useState(isAnimating);
+
+  // The first and last scroll frames can run before Shiki replies.
+  if (isAnimating !== wasAnimating) {
+    setWasAnimating(isAnimating);
+    if (codePlugin && highlight && highlight.code !== code) {
+      setPending(true);
+    }
+  }
 
   const result = useMemo(() => {
     if (!(codePlugin && highlight)) {
