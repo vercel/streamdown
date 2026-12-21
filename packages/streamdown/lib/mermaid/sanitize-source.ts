@@ -15,6 +15,9 @@ import type { UrlResolver } from "./harden";
 // ---------------------------------------------------------------------------
 
 const UNSAFE_CSS_REGEX = /url\s*\(|image-set|@import|\\|&#/i;
+// Mermaid's `encodeEntities` also rewrites `#\w+;` (such as `#40;` or `#117;`)
+// in diagram statements into HTML entities (`&#40;`), which can spell `url(`.
+const UNSAFE_STYLE_CSS_REGEX = /url\s*\(|image-set|@import|\\|&#|#\w+;/i;
 const FRONTMATTER_REGEX =
   /^\s*-{3}[^\S\r\n]*[\n\r][\s\S]*?[\n\r]-{3}\s*(?:[\n\r]|$)/;
 const DIRECTIVE_REGEX = /%%\{[\s\S]*?(?:\}%%|$)/g;
@@ -30,7 +33,7 @@ const removeUnsafeCss = (source: string): string => {
     .replace(
       STYLE_STATEMENT_REGEX,
       (match, prefix: string, statement: string) =>
-        UNSAFE_CSS_REGEX.test(statement) ? prefix : match
+        UNSAFE_STYLE_CSS_REGEX.test(statement) ? prefix : match
     );
 };
 
@@ -190,10 +193,64 @@ const sanitizeShapeData = (source: string, resolver: UrlResolver): string => {
   return result + source.slice(cursor);
 };
 
-// Mermaid drops comment lines before it parses a diagram, so a quote or brace
-// in a comment must not change how the lines after it are read here.
+// Mermaid drops comment lines and strips `%%{...}%%` directives anywhere in
+// the text before parsing. A quote or brace in a comment must not change how
+// later lines are read, and a benign mid-line directive (`A@%%{init:{}}%%{`)
+// must not split `@{`, `img:`, or `url(`. Standalone full-line directives
+// (such as `%%{init: {"theme": "dark"}}%%`) are kept for `removeUnsafeCss`.
 const LINE_ENDING_REGEX = /\r\n?/g;
 const COMMENT_LINE_REGEX = /^\s*%%(?!\{)[^\n]*\n?/gm;
+const DIRECTIVE_OPEN = "%%{";
+const DIRECTIVE_CLOSE = "}%%";
+
+const isStandaloneDirective = (
+  source: string,
+  start: number,
+  end: number
+): boolean => {
+  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
+  for (let i = lineStart; i < start; i += 1) {
+    if (!HORIZONTAL_SPACE_REGEX.test(source[i])) {
+      return false;
+    }
+  }
+  const lineEnd = source.indexOf("\n", end);
+  const limit = lineEnd === -1 ? source.length : lineEnd;
+  for (let i = end; i < limit; i += 1) {
+    if (!HORIZONTAL_SPACE_REGEX.test(source[i])) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const stripInlineDirectives = (source: string): string => {
+  let current = source;
+  for (;;) {
+    let next = "";
+    let cursor = 0;
+    let changed = false;
+    let start = current.indexOf(DIRECTIVE_OPEN);
+    while (start !== -1) {
+      const close = current.indexOf(
+        DIRECTIVE_CLOSE,
+        start + DIRECTIVE_OPEN.length
+      );
+      const end =
+        close === -1 ? current.length : close + DIRECTIVE_CLOSE.length;
+      if (!isStandaloneDirective(current, start, end)) {
+        next += current.slice(cursor, start);
+        cursor = end;
+        changed = true;
+      }
+      start = current.indexOf(DIRECTIVE_OPEN, end);
+    }
+    if (!changed) {
+      return current;
+    }
+    current = next + current.slice(cursor);
+  }
+};
 
 /**
  * Remove or rewrite every URL in diagram source that the policy disallows and
@@ -205,7 +262,9 @@ export const sanitizeMermaidSource = (
 ): string =>
   sanitizeShapeData(
     removeUnsafeCss(
-      source.replace(LINE_ENDING_REGEX, "\n").replace(COMMENT_LINE_REGEX, "")
+      stripInlineDirectives(
+        source.replace(LINE_ENDING_REGEX, "\n").replace(COMMENT_LINE_REGEX, "")
+      )
     ),
     resolver
   );

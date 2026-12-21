@@ -221,6 +221,19 @@ describe("sanitizeMermaidSource", () => {
     expect(clean(`A@{ label: "img", img: "${CDN_IMAGE}" }`)).toBe("A");
   });
 
+  it("strips mid-line directives before checking shapes and CSS while keeping standalone directives", () => {
+    expect(clean(`A@%%{init:{}}%%{ img: "${SECRET}" }`)).toBe("A");
+    expect(clean(`A@{ i%%{init:{}}%%mg: "${SECRET}" }`)).toBe("A");
+    expect(clean(`A@{ i%%%${"{init:{}}%%"}%{init:{}}%%mg: "${SECRET}" }`)).toBe(
+      "A"
+    );
+    expect(clean(`classDef x fill:u%%{init:{}}%%rl(${SECRET})`)).toBe("");
+    expect(clean(`classDef x fill:url#40;${SECRET}#41;`)).toBe("");
+    const safeStandalone =
+      '%%{init: {"theme": "dark", "themeCSS": ".node rect { fill: #fff; }"}}%%\nflowchart LR\n  A[hi]';
+    expect(clean(safeStandalone)).toBe(safeStandalone);
+  });
+
   it("leaves other metadata and unfinished blocks alone", () => {
     expect(clean('A@{ shape: rounded, label: "Visit a\\nb" }')).toBe(
       'A@{ shape: rounded, label: "Visit a\\nb" }'
@@ -493,6 +506,9 @@ describe("Mermaid rendering with a restrictive harden config", () => {
     "HTML labels re-enabled by a directive": `%%{init: {"htmlLabels": true, "flowchart": {"htmlLabels": true}}}%%\nflowchart TD\n  A["<img src='${SECRET}'>"] --> B[Done]`,
     "HTML labels re-enabled by frontmatter": `---\nconfig:\n  htmlLabels: true\n---\nflowchart TD\n  A["<img src='${SECRET}'>"] --> B[Done]`,
     "an image shape": `flowchart TD\n  A@{ img: "${SECRET}", label: "Chart", h: 60 }\n  A --> B[Done]`,
+    "an image shape split by a mid-line directive": `flowchart TD\n  A@%%{init:{}}%%{ img: "${SECRET}", label: "Chart", h: 60 }\n  A --> B[Done]`,
+    "an img key split by a mid-line directive": `flowchart TD\n  A@{ i%%{init:{}}%%mg: "${SECRET}", label: "Chart", h: 60 }\n  A --> B[Done]`,
+    "a classDef URL using Mermaid #40; entities": `flowchart TD\n  classDef x background:url#40;${SECRET}#41;\n  A[Node]:::x --> B[Done]`,
     "themeCSS from a directive": `%%{init: {"themeCSS": "body{background:url(${SECRET})}"}}%%\nflowchart TD\n  A --> B[Done]`,
     "a link in an HTML label": `flowchart TD\n  A["<a href='${SECRET}'>Open</a>"] --> B[Done]`,
   };
