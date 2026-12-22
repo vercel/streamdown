@@ -9,6 +9,15 @@ import { save } from "./utils";
 
 const fileExtensionPattern = /\.[^/.]+$/;
 
+/** Decode a percent-encoded URL path, falling back to the raw value. */
+const decodePath = (path: string): string => {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+};
+
 type ImageComponentProps = DetailedHTMLProps<
   ImgHTMLAttributes<HTMLImageElement>,
   HTMLImageElement
@@ -86,7 +95,7 @@ export const ImageComponent = ({
       const blob = await response.blob();
 
       // Extract filename from URL or use alt text with proper extension
-      const urlPath = new URL(src, window.location.origin).pathname;
+      const urlPath = decodePath(new URL(src, window.location.origin).pathname);
       const originalFilename = urlPath.split("/").pop() || "";
       const extension = originalFilename.split(".").pop();
       const hasExtension =

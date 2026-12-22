@@ -350,6 +350,46 @@ describe("ImageComponent", () => {
     });
   });
 
+  it.each([
+    ["my%20chart.png", "my chart.png"],
+    [encodeURIComponent("γράφημα.png"), "γράφημα.png"],
+    // Storage URLs encode the whole object path as one segment
+    ["images%2Fchart.png", "chart.png"],
+    // Not valid percent-encoding, so it is kept as is
+    ["100%.png", "100%.png"],
+  ])("should decode the file name of %s when downloading", async (path, filename) => {
+    const { save } = await import("../lib/utils");
+    const mockBlob = new Blob(["image data"], { type: "image/png" });
+
+    (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
+      blob: async () => mockBlob,
+    });
+
+    const { container } = render(
+      <ImageComponent
+        alt="Test"
+        node={null as any}
+        src={`https://example.com/${path}`}
+      />
+    );
+
+    const img = container.querySelector('img[data-streamdown="image"]');
+    if (img) {
+      fireEvent.load(img);
+    }
+
+    const button = container.querySelector('button[title="Download image"]');
+    expect(button).toBeTruthy();
+    if (button) {
+      fireEvent.click(button);
+    }
+
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledWith(filename, mockBlob, "image/png");
+    });
+  });
+
   it("should open the image instead of saving the error page when the server responds with an error", async () => {
     const { save } = await import("../lib/utils");
     const mockWindowOpen = vi.fn();
