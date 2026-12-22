@@ -42,7 +42,6 @@ const highlight = (
 const loadCount = (language: string) =>
   loads.filter((loaded) => loaded === language).length;
 
-// The highlighter cache is module level, so each test uses its own languages
 describe("highlighter cache", () => {
   beforeEach(() => {
     failingLanguages.clear();
