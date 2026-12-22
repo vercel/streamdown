@@ -33,8 +33,11 @@ const WHITESPACE_REGEX = /\s/;
 const FRONTMATTER_REGEX =
   /^\s*-{3}[^\S\r\n]*[\n\r][\s\S]*?[\n\r]-{3}\s*(?:[\n\r]|$)/;
 const DIRECTIVE_REGEX = /%%\{[\s\S]*?(?:\}%%|$)/g;
+// Leading whitespace excludes every line terminator (`\r\n\u2028\u2029`), so
+// multiline `^` cannot restart inside a whitespace run and rescan it
+// quadratically.
 const STYLE_STATEMENT_REGEX =
-  /(^|;)([^\S\r\n]*(?:style|classDef|linkStyle)\b[^\r\n]*)/gim;
+  /(^|;)([^\S\r\n\u2028\u2029]*(?:style|classDef|linkStyle)\b[^\r\n]*)/gim;
 
 // Index of the `;` that Mermaid's `/style.*:\S*#.*;/` and
 // `/classDef.*:\S*#.*;/` replacements drop from a single-line statement, found
@@ -261,7 +264,10 @@ const sanitizeShapeData = (source: string, resolver: UrlResolver): string => {
 // must not split `@{`, `img:`, or `url(`. Standalone full-line directives
 // (such as `%%{init: {"theme": "dark"}}%%`) are kept for `removeUnsafeCss`.
 const LINE_ENDING_REGEX = /\r\n?/g;
-const COMMENT_LINE_REGEX = /^\s*%%(?!\{)[^\n]*\n?/gm;
+// Leading whitespace excludes every line terminator (`\r\n\u2028\u2029`), so
+// multiline `^` cannot restart inside a run of blank lines and rescan it
+// quadratically.
+const COMMENT_LINE_REGEX = /^[^\S\r\n\u2028\u2029]*%%(?!\{)[^\n]*\n?/gm;
 const DIRECTIVE_CLOSE = "}%%";
 
 const isHorizontalSpace = (character: string): boolean =>

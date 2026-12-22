@@ -334,6 +334,62 @@ describe("sanitizeMermaidSource", () => {
     expect(sanitized).toBe(source);
   });
 
+  it.each([
+    4000, 16_000, 64_000,
+  ])("handles %i blank lines and line separators without rescans", (count) => {
+    for (const line of ["\n", "\n  \t", "\u2028", "\u2029", "\u2028 "]) {
+      const source = `flowchart LR${line.repeat(count)}A`;
+      const start = performance.now();
+      const sanitized = clean(source);
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(sanitized).toBe(source);
+    }
+  });
+
+  it("strips comment lines after blank lines and line separators", () => {
+    expect(clean("flowchart LR\n%% comment\n  A")).toBe("flowchart LR\n  A");
+    expect(clean("flowchart LR\n  \t%% comment\n  A")).toBe(
+      "flowchart LR\n  A"
+    );
+    expect(clean("flowchart LR\n\n\n  %% comment\n  A")).toBe(
+      "flowchart LR\n\n\n  A"
+    );
+    expect(clean("flowchart LR\u2028%% comment\n  A")).toBe(
+      "flowchart LR\u2028  A"
+    );
+    expect(clean("flowchart LR\u2029 %% comment\n  A")).toBe(
+      "flowchart LR\u2029  A"
+    );
+    expect(
+      clean(`flowchart LR\n\n  %% "{ unmatched\n  A@{ img: "${SECRET}" }`)
+    ).toBe("flowchart LR\n\n  A");
+    expect(clean(`flowchart LR\u2028%% '{\n  A@{ img: "${SECRET}" }`)).toBe(
+      "flowchart LR\u2028  A"
+    );
+    const directive = '\n\n  %%{init: {"theme": "dark"}}%%\nflowchart LR';
+    expect(clean(directive)).toBe(directive);
+  });
+
+  it("drops unsafe style statements after line separators and semicolons", () => {
+    for (const [separator, kept] of [
+      ["\u2028", "\u2028"],
+      ["\u2029", "\u2029"],
+      ["\u2028 ", "\u2028"],
+      [";", ";"],
+      ["; ", ";"],
+    ]) {
+      for (const statement of [
+        "style A fill:url(//a.example/z)",
+        `classDef x fill:url#40;${SECRET}#41;`,
+        `linkStyle 0 stroke:url(${SECRET})`,
+      ]) {
+        expect(clean(`flowchart LR${separator}${statement}`)).toBe(
+          `flowchart LR${kept}`
+        );
+      }
+    }
+  });
+
   it("drops config and style statements that could request a URL", () => {
     expect(
       clean(
