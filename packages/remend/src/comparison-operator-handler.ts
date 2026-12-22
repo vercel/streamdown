@@ -7,7 +7,8 @@ import { isInsideCodeBlock } from "./code-block-utils";
 // Match list items where > appears as a comparison operator followed by a digit
 // Pattern: list marker (-, *, +, or 1.) followed by > then optional = and a digit
 // The \d check ensures we only escape > when it's clearly a comparison (not a real blockquote)
-const LIST_COMPARISON_PATTERN = /^(\s*(?:[-*+]|\d+[.)]) +)>(=?\s*[$]?\d)/gm;
+const LIST_COMPARISON_PATTERN =
+  /^([^\S\r\n\u2028\u2029]*(?:[-*+]|\d+[.)]) +)>(=?[^\S\r\n\u2028\u2029]*[$]?\d)/gm;
 
 export const handleComparisonOperators = (text: string): string => {
   if (!text || typeof text !== "string") {
