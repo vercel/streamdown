@@ -317,7 +317,7 @@ export const Mermaid = ({
   return (
     <div
       className={cn(
-        fullscreen ? "size-full" : "max-h-[min(70vh,40rem)] w-full",
+        fullscreen ? "size-full" : "w-full",
         className
       )}
       data-streamdown="mermaid"
