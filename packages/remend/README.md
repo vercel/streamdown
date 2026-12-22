@@ -85,6 +85,7 @@ Available options:
 | `katex` | Complete block KaTeX math (`$$`) |
 | `inlineKatex` | Complete inline KaTeX math (`$`) — defaults to `false` to avoid ambiguity with currency symbols |
 | `setextHeadings` | Handle incomplete setext headings |
+| `pendingTables` | Hold a table until its delimiter row is complete. Defaults to `false`; turn it off for the final render |
 | `handlers` | Custom handlers to extend remend |
 
 ### Custom Handlers

@@ -15,6 +15,7 @@ import {
   type LinkMode,
 } from "./link-image-handler";
 import { holdPendingInlineMarkers } from "./pending-inline-markers";
+import { holdPendingTable } from "./pending-table";
 import { clearScanCache, getScan, inMathAt, isEscaped, REGION } from "./scan";
 import { handleIncompleteSetextHeading } from "./setext-heading-handler";
 import { handleSingleTildeEscape } from "./single-tilde-handler";
@@ -93,6 +94,12 @@ export interface RemendOptions {
    * streaming ends to reveal any remaining literal markers. Defaults to false.
    */
   pendingInlineMarkers?: boolean | undefined;
+  /**
+   * Hold a table at the end of the text until its delimiter row has a cell for
+   * every column. Opt-in because a line that starts with a pipe can also be
+   * text. Disable after streaming ends to reveal it. Defaults to false.
+   */
+  pendingTables?: boolean | undefined;
   /** Handle incomplete setext headings to prevent misinterpretation */
   setextHeadings?: boolean | undefined;
   /** Escape single ~ between word characters to prevent false strikethrough (e.g., `20~25` → `20\~25`) */
@@ -149,7 +156,11 @@ const builtInHandlers: Array<{
   handler: RemendHandler;
   optionKey: keyof Omit<
     RemendOptions,
-    "cjkAutolinkBoundary" | "handlers" | "linkMode" | "pendingInlineMarkers"
+    | "cjkAutolinkBoundary"
+    | "handlers"
+    | "linkMode"
+    | "pendingInlineMarkers"
+    | "pendingTables"
   >;
   earlyReturn?: (result: string) => boolean;
 }> = [
@@ -375,10 +386,14 @@ const remend = (text: string, options?: RemendOptions): string => {
     return text;
   }
 
+  let input = text;
+  if (options?.pendingTables) {
+    input = holdPendingTable(input, options);
+  }
+  if (options?.pendingInlineMarkers) {
+    input = holdPendingInlineMarkers(input, options);
+  }
   // Remove trailing whitespace if it's not a double space
-  const input = options?.pendingInlineMarkers
-    ? holdPendingInlineMarkers(text, options)
-    : text;
   const result = trimTrailingSpace(input, options);
 
   // Get enabled built-in handlers
