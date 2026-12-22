@@ -11,18 +11,80 @@ import type { UrlResolver } from "./harden";
 // CSS: frontmatter and `%%{init}%%` config (`themeCSS`, theme variables, ...)
 // and style statements end up in the diagram's CSS. Any unit that could spell
 // a URL request is dropped whole, including escaped forms (CSS, JSON and YAML
-// escapes all need a backslash; HTML references need `&#`).
+// escapes all need a backslash; HTML references need `&#`). Mermaid's
+// `decodeEntities` turns its own `ﬂ°` markers into `&` in the final SVG, so
+// literal markers (`ﬂ°°40¶ß` becomes `&#40;`) are unsafe too.
 // ---------------------------------------------------------------------------
 
-const UNSAFE_CSS_REGEX = /url\s*\(|image-set|@import|\\|&#/i;
-// Mermaid's `encodeEntities` also rewrites `#\w+;` (such as `#40;` or `#117;`)
-// in diagram statements into HTML entities (`&#40;`), which can spell `url(`.
-const UNSAFE_STYLE_CSS_REGEX = /url\s*\(|image-set|@import|\\|&#|#\w+;/i;
+const UNSAFE_CSS_REGEX = /url\s*\(|image-set|@import|\\|&#|\uFB02\u00B0/i;
+// Mermaid's `encodeEntities` rewrites `#name;` and `#123;` in diagram text
+// into the HTML references `&name;` and `&#123;`, which can spell `url(`
+// (`#40;`, `#117;`, `#lpar;`). Before that, it drops the last `;` of a
+// `style` or `classDef` line with a `:...#` value, so `style A fill:#111;`
+// stays a color. Other hex colors only name harmless entities: code points
+// above ASCII (`#333;`) or non-ASCII named entities (`#acE;`).
+const MERMAID_ENTITY_REGEX = /#(\w+);/g;
+const NUMERIC_ENTITY_REGEX = /^\d+$/;
+const HEX_COLOR_REGEX = /^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
+const MERMAID_SEMICOLON_KEYWORDS = ["style", "classDef"];
+// JavaScript's `.` stops at these, so Mermaid's line differs from ours.
+const LINE_SEPARATOR_REGEX = /[\u2028\u2029]/;
+const WHITESPACE_REGEX = /\s/;
 const FRONTMATTER_REGEX =
   /^\s*-{3}[^\S\r\n]*[\n\r][\s\S]*?[\n\r]-{3}\s*(?:[\n\r]|$)/;
 const DIRECTIVE_REGEX = /%%\{[\s\S]*?(?:\}%%|$)/g;
 const STYLE_STATEMENT_REGEX =
   /(^|;)([^\S\r\n]*(?:style|classDef|linkStyle)\b[^\r\n]*)/gim;
+
+// Index of the `;` that Mermaid's `/style.*:\S*#.*;/` and
+// `/classDef.*:\S*#.*;/` replacements drop from a single-line statement, found
+// in one pass instead of with those backtracking patterns. Returns -1 when
+// unsure, so every `#...;` is checked (fail closed).
+const findMermaidDroppedSemicolon = (statement: string): number => {
+  const last = statement.lastIndexOf(";");
+  if (last === -1 || LINE_SEPARATOR_REGEX.test(statement)) {
+    return -1;
+  }
+  for (const keyword of MERMAID_SEMICOLON_KEYWORDS) {
+    const start = statement.indexOf(keyword);
+    if (start === -1) {
+      continue;
+    }
+    let afterColon = false;
+    for (let i = start + keyword.length; i < last; i += 1) {
+      const character = statement[i];
+      if (character === ":") {
+        afterColon = true;
+      } else if (character === "#" && afterColon) {
+        return last;
+      } else if (WHITESPACE_REGEX.test(character)) {
+        afterColon = false;
+      }
+    }
+  }
+  return -1;
+};
+
+const isUnsafeStyleStatement = (statement: string): boolean => {
+  if (UNSAFE_CSS_REGEX.test(statement)) {
+    return true;
+  }
+  const dropped = findMermaidDroppedSemicolon(statement);
+  const encoded =
+    dropped === -1
+      ? statement
+      : statement.slice(0, dropped) + statement.slice(dropped + 1);
+  for (const [, name] of encoded.matchAll(MERMAID_ENTITY_REGEX)) {
+    if (
+      NUMERIC_ENTITY_REGEX.test(name)
+        ? Number(name) < 128
+        : !HEX_COLOR_REGEX.test(name)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
 
 const removeUnsafeCss = (source: string): string => {
   const dropIfUnsafe = (unit: string) =>
@@ -33,7 +95,7 @@ const removeUnsafeCss = (source: string): string => {
     .replace(
       STYLE_STATEMENT_REGEX,
       (match, prefix: string, statement: string) =>
-        UNSAFE_STYLE_CSS_REGEX.test(statement) ? prefix : match
+        isUnsafeStyleStatement(statement) ? prefix : match
     );
 };
 
@@ -200,56 +262,61 @@ const sanitizeShapeData = (source: string, resolver: UrlResolver): string => {
 // (such as `%%{init: {"theme": "dark"}}%%`) are kept for `removeUnsafeCss`.
 const LINE_ENDING_REGEX = /\r\n?/g;
 const COMMENT_LINE_REGEX = /^\s*%%(?!\{)[^\n]*\n?/gm;
-const DIRECTIVE_OPEN = "%%{";
 const DIRECTIVE_CLOSE = "}%%";
 
-const isStandaloneDirective = (
-  source: string,
-  start: number,
-  end: number
-): boolean => {
-  const lineStart = source.lastIndexOf("\n", start - 1) + 1;
-  for (let i = lineStart; i < start; i += 1) {
-    if (!HORIZONTAL_SPACE_REGEX.test(source[i])) {
-      return false;
-    }
-  }
-  const lineEnd = source.indexOf("\n", end);
-  const limit = lineEnd === -1 ? source.length : lineEnd;
-  for (let i = end; i < limit; i += 1) {
-    if (!HORIZONTAL_SPACE_REGEX.test(source[i])) {
-      return false;
-    }
-  }
-  return true;
-};
+const isHorizontalSpace = (character: string): boolean =>
+  HORIZONTAL_SPACE_REGEX.test(character);
 
+// One left-to-right pass. Kept text goes into `output`; a directive is
+// recognized when the output ends with `%%{`, so one formed by dropping a
+// directive between `%` and `%{` (or `%%` and `{`) is caught right away
+// without rescanning the source.
 const stripInlineDirectives = (source: string): string => {
-  let current = source;
-  for (;;) {
-    let next = "";
-    let cursor = 0;
-    let changed = false;
-    let start = current.indexOf(DIRECTIVE_OPEN);
-    while (start !== -1) {
-      const close = current.indexOf(
-        DIRECTIVE_CLOSE,
-        start + DIRECTIVE_OPEN.length
-      );
-      const end =
-        close === -1 ? current.length : close + DIRECTIVE_CLOSE.length;
-      if (!isStandaloneDirective(current, start, end)) {
-        next += current.slice(cursor, start);
-        cursor = end;
-        changed = true;
+  const output: string[] = [];
+  // Whether the output since its last line break is only horizontal space,
+  // recorded for every output length so popping `%%{` restores it.
+  const blankLine: boolean[] = [true];
+  const push = (character: string) => {
+    output.push(character);
+    blankLine.push(
+      character === "\n" ||
+        (blankLine.at(-1) === true && isHorizontalSpace(character))
+    );
+  };
+  let index = 0;
+  while (index < source.length) {
+    push(source[index]);
+    index += 1;
+    const length = output.length;
+    if (
+      output[length - 1] !== "{" ||
+      output[length - 2] !== "%" ||
+      output[length - 3] !== "%"
+    ) {
+      continue;
+    }
+    const start = length - 3;
+    const close = source.indexOf(DIRECTIVE_CLOSE, index);
+    const end = close === -1 ? source.length : close + DIRECTIVE_CLOSE.length;
+    let lineEnd = end;
+    while (lineEnd < source.length && isHorizontalSpace(source[lineEnd])) {
+      lineEnd += 1;
+    }
+    const standalone =
+      blankLine[start] &&
+      (lineEnd === source.length || source[lineEnd] === "\n");
+    if (standalone) {
+      // Kept for `removeUnsafeCss`; it ends its line, so nothing can join it
+      for (; index < lineEnd; index += 1) {
+        push(source[index]);
       }
-      start = current.indexOf(DIRECTIVE_OPEN, end);
+    } else {
+      output.length = start;
+      blankLine.length = start + 1;
+      index = end;
     }
-    if (!changed) {
-      return current;
-    }
-    current = next + current.slice(cursor);
   }
+  return output.join("");
 };
 
 /**

@@ -234,6 +234,59 @@ describe("sanitizeMermaidSource", () => {
     expect(clean(safeStandalone)).toBe(safeStandalone);
   });
 
+  it("keeps a standalone directive after a dropped mid-line directive", () => {
+    expect(
+      clean(
+        'A %%{init: {"a": "b"}}%%\n%%{init: {"theme": "dark"}}%%\nflowchart LR'
+      )
+    ).toBe('A \n%%{init: {"theme": "dark"}}%%\nflowchart LR');
+    expect(clean('A %%{init: {"theme": "dark"}')).toBe("A ");
+    expect(clean("%%{init:{}}%%%%{init:{}}%%\nflowchart LR")).toBe(
+      "%%{init:{}}%%\nflowchart LR"
+    );
+  });
+
+  it.each([
+    [`x${"%%".repeat(8000)}${"{}%%".repeat(8000)}`, "x"],
+    [`x${"%".repeat(8000)}${"%{}%%".repeat(8000)}`, "x"],
+    [`x${"%%{".repeat(5000)}${"}%%".repeat(5000)}`, `x${"}%%".repeat(4999)}`],
+  ])("strips nested mid-line directives in one pass (%#)", (source, expected) => {
+    const start = performance.now();
+    const sanitized = clean(source);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(sanitized).toBe(expected);
+  });
+
+  it("keeps hex colors before semicolons but drops Mermaid entities", () => {
+    for (const statement of [
+      "style A fill:#fff;",
+      "style A fill:#111;",
+      "classDef c fill:#f9f;stroke:#333;",
+      "classDef c fill:#f9f,stroke:#333;",
+      "style A fill:#112233;",
+      "style A fill:#00000080;",
+    ]) {
+      expect(clean(`flowchart LR\n  ${statement}`)).toBe(
+        `flowchart LR\n  ${statement}`
+      );
+    }
+    for (const statement of [
+      `classDef x fill:url#40;${SECRET}#41;`,
+      `classDef x fill:#117;rl(${SECRET});`,
+      `classDef x fill:url#lpar;${SECRET}#rpar;`,
+      `classDef x fill:url#0040;${SECRET}#41;`,
+      `linkStyle 0 stroke:url#40;${SECRET}#41;`,
+      `classDef x fill:url\uFB02\u00B0\u00B040\u00B6\u00DF${SECRET})`,
+    ]) {
+      expect(clean(`flowchart LR\n  ${statement}`)).toBe("flowchart LR\n");
+    }
+    expect(
+      clean(
+        `%%{init: {"themeCSS": "a{b:url\uFB02\u00B0\u00B040\u00B6\u00DF${SECRET})}"}}%%\nflowchart LR`
+      )
+    ).toBe("\nflowchart LR");
+  });
+
   it("leaves other metadata and unfinished blocks alone", () => {
     expect(clean('A@{ shape: rounded, label: "Visit a\\nb" }')).toBe(
       'A@{ shape: rounded, label: "Visit a\\nb" }'
