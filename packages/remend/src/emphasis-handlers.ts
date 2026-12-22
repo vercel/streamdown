@@ -24,7 +24,9 @@ export interface EmphasisFlags {
   strikethrough: boolean;
 }
 
-const flagFor = (run: MarkerRun): keyof EmphasisFlags => {
+export const flagFor = (
+  run: Pick<MarkerRun, "count" | "marker">
+): keyof EmphasisFlags => {
   if (run.marker === "~") {
     return "strikethrough";
   }

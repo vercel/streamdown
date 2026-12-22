@@ -5,6 +5,10 @@
  */
 const CODE_FENCE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 
+const LINE_ENDING_PATTERN = /\r\n|\r|\n/;
+
+const SPACES_OR_TABS_PATTERN = /^[ \t]*$/;
+
 /**
  * Regex matching a GFM table delimiter row.
  * Matches rows like `| --- | --- |`, `|---|---|`, `| :---: | ---: |`, etc.
@@ -20,38 +24,38 @@ const TABLE_DELIMITER_PATTERN =
  * spaces of indentation). This avoids false positives from inline backticks
  * and correctly handles fences of any length (3+).
  *
- * A closing fence must use the same character as the opening fence and be
- * at least as long.
+ * A closing fence must use the same character as the opening fence, be at
+ * least as long, and be followed only by spaces or tabs. The info string of a
+ * backtick fence cannot contain backticks.
  *
  * @param markdown - The markdown string to check
  * @returns true if there's an unclosed code fence
  */
 export const hasIncompleteCodeFence = (markdown: string): boolean => {
-  const lines = markdown.split("\n");
   let openFenceChar: string | null = null;
   let openFenceLength = 0;
 
-  for (const line of lines) {
+  for (const line of markdown.split(LINE_ENDING_PATTERN)) {
     const match = CODE_FENCE_PATTERN.exec(line);
+    if (!match) {
+      continue;
+    }
+    const fenceRun = match[1];
+    const char = fenceRun[0];
+    const rest = line.slice(match[0].length);
 
     if (openFenceChar === null) {
-      // Not inside a fence — look for an opening fence
-      if (match) {
-        const fenceRun = match[1];
-        openFenceChar = fenceRun[0];
+      if (char === "~" || !rest.includes("`")) {
+        openFenceChar = char;
         openFenceLength = fenceRun.length;
       }
-    } else if (match) {
-      // Inside a fence — look for a closing fence with the same char and >= length
-      const fenceRun = match[1];
-      const char = fenceRun[0];
-      const length = fenceRun.length;
-
-      if (char === openFenceChar && length >= openFenceLength) {
-        // Valid closing fence
-        openFenceChar = null;
-        openFenceLength = 0;
-      }
+    } else if (
+      char === openFenceChar &&
+      fenceRun.length >= openFenceLength &&
+      SPACES_OR_TABS_PATTERN.test(rest)
+    ) {
+      openFenceChar = null;
+      openFenceLength = 0;
     }
   }
 

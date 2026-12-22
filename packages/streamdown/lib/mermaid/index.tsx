@@ -6,7 +6,9 @@ import type { MermaidConfig } from "../plugin-types";
 import { useCn } from "../prefix-context";
 import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
+import type { UrlPolicy } from "./harden";
 import { PanZoom } from "./pan-zoom";
+import { renderMermaidSvg } from "./render";
 import { getMermaidSvgSize, normalizeMermaidInlineSvg } from "./utils";
 
 interface MermaidProps {
@@ -30,6 +32,7 @@ const pause = (ms: number, onWake: (wake: () => void) => void) =>
 interface RenderRequest {
   chart: string;
   config?: MermaidConfig;
+  urlPolicy?: UrlPolicy | undefined;
 }
 
 type RenderOutcome =
@@ -38,22 +41,12 @@ type RenderOutcome =
 
 const renderChart = async (
   plugin: NonNullable<ReturnType<typeof useMermaidPlugin>>,
-  { chart, config }: RenderRequest,
+  { chart, config, urlPolicy }: RenderRequest,
   fullscreen: boolean,
   fallbackError: string
 ): Promise<RenderOutcome> => {
   try {
-    // Get mermaid instance from plugin
-    const mermaid = plugin.getMermaid(config);
-
-    // Use a stable ID based on chart content hash and timestamp to ensure uniqueness
-    const chartHash = chart.split("").reduce((acc, char) => {
-      // biome-ignore lint/suspicious/noBitwiseOperators: "Required for Mermaid"
-      return ((acc << 5) - acc + char.charCodeAt(0)) | 0;
-    }, 0);
-    const uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-    const { svg } = await mermaid.render(uniqueId, chart);
+    const svg = await renderMermaidSvg({ plugin, chart, config, urlPolicy });
     const size = getMermaidSvgSize(svg);
     return {
       ok: true,
@@ -88,7 +81,7 @@ export const Mermaid = ({
   const t = useTranslations();
   const [lastValidSvg, setLastValidSvg] = useState<string>("");
   const [retryCount, setRetryCount] = useState(0);
-  const { mermaid: mermaidContext } = useContext(StreamdownContext);
+  const { mermaid: mermaidContext, urlPolicy } = useContext(StreamdownContext);
   const mermaidPlugin = useMermaidPlugin();
   const ErrorComponent = mermaidContext?.errorComponent;
 
@@ -108,6 +101,7 @@ export const Mermaid = ({
   const isStreaming = useIsCodeFenceIncomplete();
   const isStreamingRef = useRef(isStreaming);
   const wakeRef = useRef<(() => void) | null>(null);
+  const urlPolicyRef = useRef(urlPolicy);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -138,6 +132,14 @@ export const Mermaid = ({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: "Required for Mermaid"
   useEffect(() => {
+    // A diagram rendered under another URL policy must not stay on screen
+    if (urlPolicyRef.current !== urlPolicy) {
+      urlPolicyRef.current = urlPolicy;
+      setSvgContent("");
+      setLastValidSvg("");
+      setSvgSize(null);
+    }
+
     // Only render when shouldRender is true
     if (!shouldRender) {
       return;
@@ -152,13 +154,17 @@ export const Mermaid = ({
       return;
     }
 
-    latestRequestRef.current = { chart, config };
+    latestRequestRef.current = { chart, config, urlPolicy };
     if (inFlightRef.current) {
       // The running loop picks up the latest request when it settles
       return;
     }
 
     const commit = (request: RenderRequest, rendered: RenderOutcome) => {
+      if (request.urlPolicy !== latestRequestRef.current?.urlPolicy) {
+        // Rendered under a policy that has since changed
+        return;
+      }
       if (rendered.ok) {
         // Update both current and last valid SVG
         setSvgContent(rendered.svg);
@@ -221,7 +227,15 @@ export const Mermaid = ({
     renderLatest();
     // Closing the fence re-renders the final chart, even when its text is
     // the same as the last partial one that failed
-  }, [chart, config, retryCount, shouldRender, mermaidPlugin, isStreaming]);
+  }, [
+    chart,
+    config,
+    retryCount,
+    shouldRender,
+    mermaidPlugin,
+    isStreaming,
+    urlPolicy,
+  ]);
 
   // Always render the SVG if we have content (either current or last valid)
   const displaySvg = svgContent || lastValidSvg;

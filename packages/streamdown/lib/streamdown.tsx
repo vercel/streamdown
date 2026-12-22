@@ -34,7 +34,10 @@ import {
 } from "./animate";
 import { BlockIncompleteContext } from "./block-incomplete-context";
 import { components as builtinComponents } from "./components";
-import { detectTextDirection } from "./detect-direction";
+import {
+  detectStreamingTextDirection,
+  detectTextDirection,
+} from "./detect-direction";
 import { type IconMap, IconProvider } from "./icon-context";
 import { hasIncompleteCodeFence, hasTable } from "./incomplete-code-utils";
 import {
@@ -43,6 +46,7 @@ import {
   Markdown,
   type Options,
 } from "./markdown";
+import { getUrlPolicy, getUrlPolicyKey } from "./mermaid/harden";
 import { parseMarkdownIntoBlocks } from "./parse-blocks";
 import { PluginContext } from "./plugin-context";
 import type { PluginConfig, ThemeInput } from "./plugin-types";
@@ -811,15 +815,24 @@ const useStreamdown = (
   );
 
   // @streamdown/cjk ends bare URLs at CJK punctuation, so repair must too.
+  // Pending inline markers are only held while streaming, so the last render
+  // reveals any trailing marker that turned out to be literal.
   // Memoized so repairStream keeps its state while the props are unchanged.
   const hasCjk = Boolean(plugins?.cjk);
-  const effectiveRemendOptions = useMemo(
-    () =>
-      hasCjk && remendOptions?.cjkAutolinkBoundary === undefined
-        ? { ...remendOptions, cjkAutolinkBoundary: true }
-        : remendOptions,
-    [hasCjk, remendOptions]
-  );
+  const effectiveRemendOptions = useMemo(() => {
+    const cjkBoundary =
+      hasCjk && remendOptions?.cjkAutolinkBoundary === undefined;
+    if (!(cjkBoundary || remendOptions?.pendingInlineMarkers)) {
+      return remendOptions;
+    }
+    return {
+      ...remendOptions,
+      ...(cjkBoundary && { cjkAutolinkBoundary: true }),
+      ...(remendOptions?.pendingInlineMarkers && {
+        pendingInlineMarkers: isAnimating,
+      }),
+    };
+  }, [hasCjk, remendOptions, isAnimating]);
 
   // Apply remend to fix incomplete markdown BEFORE parsing into blocks
   // This prevents partial list items from being interpreted as setext headings
@@ -891,11 +904,18 @@ const useStreamdown = (
   const blocksToRender = blocks;
 
   // Pre-compute per-block text directions when dir="auto" so detection
-  // runs once per block change rather than on every render pass.
+  // runs once per block change rather than on every render pass. The last
+  // block keeps its first strong character's direction until it finishes.
   const blockDirections = useMemo(
     () =>
-      dir === "auto" ? blocksToRender.map(detectTextDirection) : undefined,
-    [blocksToRender, dir]
+      dir === "auto"
+        ? blocksToRender.map((block, index) =>
+            isAnimating && index === blocksToRender.length - 1
+              ? detectStreamingTextDirection(block)
+              : detectTextDirection(block)
+          )
+        : undefined,
+    [blocksToRender, dir, isAnimating]
   );
 
   // Generate stable keys based on index only
@@ -991,6 +1011,24 @@ const useStreamdown = (
   // Stable key so inline arrays don't defeat memoization.
   const rawLanguagesKey = serializeLanguages(codeBlockRawLanguages);
 
+  // Diagrams are rendered by plugins, outside the rehype pipeline, so they get
+  // the pipeline's URL restrictions through context. Keyed by value so inline
+  // `rehypePlugins` arrays don't re-render every diagram on each update.
+  const skipMermaidHardening = mermaid?.unsecureRawMermaidRender;
+  const nextUrlPolicy = useMemo(
+    () =>
+      skipMermaidHardening
+        ? undefined
+        : getUrlPolicy(rehypePlugins, props.urlTransform),
+    [rehypePlugins, skipMermaidHardening, props.urlTransform]
+  );
+  const urlPolicyKey = getUrlPolicyKey(nextUrlPolicy);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by urlPolicyKey for value equality
+  const urlPolicy = useMemo(
+    () => nextUrlPolicy,
+    [urlPolicyKey, nextUrlPolicy?.urlTransform]
+  );
+
   // Combined context value - single object reduces React tree overhead
   const contextValue = useMemo<StreamdownContextType>(
     () => ({
@@ -1006,6 +1044,7 @@ const useStreamdown = (
       portal,
       tableMaxHeight,
       unstyled,
+      urlPolicy,
     }),
     [
       codeBlockMaxHeight,
@@ -1021,6 +1060,7 @@ const useStreamdown = (
       plugins?.code,
       tableMaxHeight,
       unstyled,
+      urlPolicy,
     ]
   );
 

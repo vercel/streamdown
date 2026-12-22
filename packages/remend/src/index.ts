@@ -14,6 +14,7 @@ import {
   INCOMPLETE_IMAGE_PLACEHOLDER,
   type LinkMode,
 } from "./link-image-handler";
+import { holdPendingInlineMarkers } from "./pending-inline-markers";
 import { clearScanCache, getScan, inMathAt, isEscaped, REGION } from "./scan";
 import { handleIncompleteSetextHeading } from "./setext-heading-handler";
 import { handleSingleTildeEscape } from "./single-tilde-handler";
@@ -86,6 +87,12 @@ export interface RemendOptions {
   linkMode?: "protocol" | "text-only" | undefined;
   /** Complete links and images (e.g., `[text](url` → `[text](streamdown:incomplete-link)`) */
   links?: boolean | undefined;
+  /**
+   * Hold trailing, whitespace-delimited emphasis markers until content arrives.
+   * Opt-in because a trailing marker can also be literal text. Disable after
+   * streaming ends to reveal any remaining literal markers. Defaults to false.
+   */
+  pendingInlineMarkers?: boolean | undefined;
   /** Handle incomplete setext headings to prevent misinterpretation */
   setextHeadings?: boolean | undefined;
   /** Escape single ~ between word characters to prevent false strikethrough (e.g., `20~25` → `20\~25`) */
@@ -93,6 +100,29 @@ export interface RemendOptions {
   /** Complete strikethrough formatting (e.g., `~~text` → `~~text~~`) */
   strikethrough?: boolean | undefined;
 }
+
+const emptyListMarker = /^(?:[ \t]*>)*[ \t]*(?:[-+*]|\d+[.)])[ \t]+$/;
+
+// Remove a single trailing space, but keep the one after an empty list marker
+// and, when holding pending markers, the one that keeps a trailing marker
+// literal (stripping it would expose a marker the next heal would hold)
+const trimTrailingSpace = (text: string, options?: RemendOptions): string => {
+  if (!text.endsWith(" ") || text.endsWith("  ")) {
+    return text;
+  }
+  const lastLine = text.slice(text.lastIndexOf("\n") + 1);
+  if (emptyListMarker.test(lastLine)) {
+    return text;
+  }
+  const trimmed = text.slice(0, -1);
+  if (
+    options?.pendingInlineMarkers &&
+    holdPendingInlineMarkers(trimmed, options) !== trimmed
+  ) {
+    return text;
+  }
+  return trimmed;
+};
 
 // Helper to check if an option is enabled (defaults to true)
 const isEnabled = (option: boolean | undefined): boolean => option !== false;
@@ -119,7 +149,7 @@ const builtInHandlers: Array<{
   handler: RemendHandler;
   optionKey: keyof Omit<
     RemendOptions,
-    "cjkAutolinkBoundary" | "handlers" | "linkMode"
+    "cjkAutolinkBoundary" | "handlers" | "linkMode" | "pendingInlineMarkers"
   >;
   earlyReturn?: (result: string) => boolean;
 }> = [
@@ -346,8 +376,10 @@ const remend = (text: string, options?: RemendOptions): string => {
   }
 
   // Remove trailing whitespace if it's not a double space
-  const result =
-    text.endsWith(" ") && !text.endsWith("  ") ? text.slice(0, -1) : text;
+  const input = options?.pendingInlineMarkers
+    ? holdPendingInlineMarkers(text, options)
+    : text;
+  const result = trimTrailingSpace(input, options);
 
   // Get enabled built-in handlers
   const enabledBuiltIns = getEnabledBuiltInHandlers(options);
@@ -380,11 +412,7 @@ const remend = (text: string, options?: RemendOptions): string => {
     // A handler that removes a trailing fragment can expose a trailing space
     // (e.g. dropping an incomplete image). Strip it the same way the input
     // was stripped, so healed output re-heals to itself.
-    if (output.endsWith(" ") && !output.endsWith("  ")) {
-      return output.slice(0, -1);
-    }
-
-    return output;
+    return trimTrailingSpace(output, options);
   };
 
   try {

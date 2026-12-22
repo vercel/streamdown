@@ -73,6 +73,7 @@ const CJK_AUTOLINK_BOUNDARY_CHARS = new Set<string>([
 ]);
 
 const AUTOLINK_PREFIX_PATTERN = /^(https?:\/\/|mailto:|www\.)/i;
+const WEB_URL_PATTERN = /https?:\/\/|www\./i;
 const WWW_PREFIX_PATTERN = /^www\./i;
 const WHITESPACE_PATTERN = /\s/u;
 const PUNCTUATION_PATTERN = /[\p{P}\p{S}]/u;
@@ -234,11 +235,14 @@ const autolinkTransforms = gfmAutolinkLiteralFromMarkdown().transforms ?? [];
  * Separate paragraphs prevent autolinks from spanning CJK boundaries.
  * Only their inline children are inserted back into the original tree.
  */
-const relinkifyTrailingText = (value: string): PhrasingContent[] => {
+const relinkifyTrailingText = (
+  value: string,
+  singleTilde: boolean
+): PhrasingContent[] => {
   const nodes: PhrasingContent[] = [];
-  const append = (text: string) => {
+  const linkify = (text: string) => {
     if (!text) {
-      return;
+      return [];
     }
     const paragraph: Paragraph = {
       type: "paragraph",
@@ -252,19 +256,72 @@ const relinkifyTrailingText = (value: string): PhrasingContent[] => {
         transform(tree);
       }
     }
-    nodes.push(...paragraph.children);
+    return paragraph.children;
   };
+
+  const append = (text: string) => {
+    // GFM's text transform keeps trailing stars inside URLs and can reject
+    // hosts ending in underscores. Only trim a candidate closer when its
+    // marker precedes the first URL, leaving ordinary paths intact.
+    const closing = trailingDelimiters(text);
+    const prefix = closing && WEB_URL_PATTERN.exec(text);
+    if (!prefix || text[prefix.index - 1] !== closing[0]) {
+      nodes.push(...linkify(text));
+      return;
+    }
+
+    const head = text.slice(0, -closing.length);
+    // A wrapped bare prefix such as **www.** is still incomplete.
+    if (head.length === prefix.index + prefix[0].length) {
+      nodes.push(buildTrailingText(text));
+      return;
+    }
+
+    const children = linkify(head);
+    const link = children.at(-1);
+    if (link?.type === "text") {
+      link.value += closing;
+      nodes.push(...children);
+      return;
+    }
+    const before = children.at(-2);
+    if (
+      link?.type !== "link" ||
+      !isAutolinkLiteral(link) ||
+      link.children[0].value.length !== head.length - prefix.index ||
+      before?.type !== "text"
+    ) {
+      nodes.push(...children, buildTrailingText(closing));
+      return;
+    }
+
+    const wrapped = pairDelimiters(
+      link,
+      closing,
+      before,
+      text,
+      singleTilde,
+      prefix.index
+    );
+    children.pop();
+    if (!before.value) {
+      children.pop();
+    }
+    nodes.push(...children, ...wrapped);
+  };
+
   let start = 0;
   let index = 0;
   for (const char of value) {
     if (CJK_AUTOLINK_BOUNDARY_CHARS.has(char)) {
       append(value.slice(start, index));
-      append(char);
+      nodes.push(buildTrailingText(char));
       start = index + char.length;
     }
     index += char.length;
   }
-  append(value.slice(start));
+  // GFM already handled delimiters at the real end of the autolink.
+  nodes.push(...linkify(value.slice(start)));
 
   return nodes;
 };
@@ -294,9 +351,22 @@ const splitAutolink = (
   head = head.slice(0, head.length - closing.length);
   const link = buildAutolink(head, protocol, node);
 
+  return [
+    ...pairDelimiters(link, closing, before, source, singleTilde),
+    ...relinkifyTrailingText(label.slice(boundaryIndex), singleTilde),
+  ];
+};
+
+const pairDelimiters = (
+  link: Link,
+  closing: string,
+  before: Text | undefined,
+  source: string,
+  singleTilde: boolean,
+  start = link.position?.start.offset
+): PhrasingContent[] => {
   // A delimiter run right before the link only opens if it is literal in the
   // source, so the source is needed to tell `**` from `\*\*`
-  const start = node.position?.start.offset;
   const marker = closing[0];
   let wrapped: PhrasingContent = link;
   let used = 0;
@@ -315,10 +385,9 @@ const splitAutolink = (
     }
   }
 
-  return [
-    wrapped,
-    ...relinkifyTrailingText(closing.slice(used) + label.slice(boundaryIndex)),
-  ];
+  return used === closing.length
+    ? [wrapped]
+    : [wrapped, buildTrailingText(closing.slice(used))];
 };
 
 // Builds the visitor that splits each literal autolink at its first CJK

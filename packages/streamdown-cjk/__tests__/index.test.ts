@@ -323,6 +323,13 @@ describe("CJK autolink boundary splitting", () => {
     ["https://test.com/a).；结束", ["https://test.com/a"]],
     ["abchttps://test.com；结束", []],
     ["www.invalid_；结束", []],
+    ["**www.**；结束", []],
+    ["**www.invalid_**；结束", []],
+    ["https://test.com/path/**；结束", ["https://test.com/path/**"]],
+    [
+      "https://test.com/**https://other.com/**。",
+      ["https://test.com/**https://other.com/**"],
+    ],
     ["test@example.com；结束", ["mailto:test@example.com"]],
     ["**说明**；https://test.com；结束", ["https://test.com"]],
     ["😀说明；；https://test.com；结束", ["https://test.com"]],
@@ -729,6 +736,26 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     expect(render(markdown)).toBe(expected);
   });
 
+  it.each([
+    "**https://example.com/a**、**https://example.com/b**。",
+    "https://example.com；__https://test.com__；*www.other.com/docs*。结束",
+    "https://example.com、~~https://test.com/~~、~https://other.com/~。",
+    "https://example.com、foo__https://test.com/__、次",
+    "https://example.com、***https://test.com/**、次",
+    "https://example.com、、**https://test.com/a_(b_(c))**；；次",
+  ])("keeps delimiters out of subsequent URL destinations in %s", (markdown) => {
+    const spaced = markdown.replaceAll(/([、；。])/g, " $1");
+    expect(render(markdown)).toBe(
+      render(spaced).replaceAll(/ ([、；。])/g, "$1")
+    );
+  });
+
+  it("keeps an escaped opener literal before a subsequent URL", () => {
+    const result = render("https://example.com、\\*https://test.com/*、次");
+    expect(result).toContain('link<https://test.com/>("https://test.com/")');
+    expect(result).not.toContain("emphasis(");
+  });
+
   it("should strike through an autolink between single tildes by default", () => {
     expect(render("見て ~https://example.com/~、次")).toBe(
       'root(paragraph("見て ",delete(link<https://example.com/>("https://example.com/")),"、次"))'
@@ -750,6 +777,13 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
       )
     ).toBe(
       'root(paragraph("見て ~",link<https://example.com/>("https://example.com/"),"~、次"))'
+    );
+
+    const list = "https://example.com、~https://test.com/~、次";
+    expect(
+      shape(noSingleTilde.runSync(noSingleTilde.parse(list), list) as Root)
+    ).toBe(
+      'root(paragraph(link<https://example.com>("https://example.com"),"、~",link<https://test.com/>("https://test.com/"),"~、次"))'
     );
   });
 });
