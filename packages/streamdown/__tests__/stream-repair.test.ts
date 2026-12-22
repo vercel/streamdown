@@ -5,6 +5,7 @@ import {
   hasFootnoteReference,
   hasLinkDefinition,
   parseMarkdownIntoBlocks,
+  scanFootnotes,
 } from "../lib/parse-blocks";
 import {
   advanceStableLength,
@@ -267,5 +268,72 @@ describe("incremental footnote and link-definition checks", () => {
         }
       }
     }
+  });
+
+  it("matches a fresh code-aware footnote scan at every streamed prefix", () => {
+    const freshScan = (input: string) => {
+      scanFootnotes("unrelated reset document\n");
+      const res = scanFootnotes(input);
+      return {
+        hasDefinition: res.hasDefinition,
+        hasReference: res.hasReference,
+      };
+    };
+
+    const docs = [
+      "Use `[^1]` and `[^2]: def` here.\n\nNext paragraph.\n",
+      "```js\nconst re = /[^a-z]/;\n// [^1]: def\n```\n\nAfter.\n",
+      "~~~md\n[^1]\n[^1]: def\n~~~\n\nReal[^2].\n\n[^2]: real\n",
+      "Intro\r\n\r\n```ts\r\nconst r = /[^a-z]/;\r\n```\r\n\r\nAfter\r\n",
+      "Intro.\n\n    [^1]\n    [^1]: indented\n\nAfter.\n",
+      "Open `[^1] closes on` same paragraph.\n\nNext.\n",
+      "Escaped \\`[^1]\\` and \\\\`[^2]`.\n\nNext.\n",
+    ];
+
+    for (const doc of docs) {
+      const steps = prefixes(doc, 1);
+      scanFootnotes("unrelated reset document\n");
+      const streamed = steps.map((step) => {
+        const res = scanFootnotes(step);
+        return {
+          hasDefinition: res.hasDefinition,
+          hasReference: res.hasReference,
+        };
+      });
+      for (let i = 0; i < steps.length; i += 1) {
+        expect(streamed[i]).toEqual(freshScan(steps[i]));
+      }
+    }
+  });
+
+  it("resumes from checkpoints instead of rescanning the whole reply on streaming chunks", () => {
+    const sections = Array.from(
+      { length: 80 },
+      (_, i) =>
+        `## Section ${i + 1}\n\nUse \`[^a-z]\` in paragraph ${i + 1} with **bold**.\n\n\`\`\`ts\nconst r${i} = /[^0-9_]/g;\n// [^${i}]: comment\n\`\`\`\n`
+    ).join("\n");
+
+    const steps: string[] = [];
+    for (let i = 40; i < sections.length; i += 40) {
+      steps.push(remend(sections.slice(0, i)));
+    }
+    steps.push(sections);
+
+    scanFootnotes("unrelated reset document\n");
+    let maxRescanTail = 0;
+    let lastResumedFrom = 0;
+    for (const step of steps) {
+      const res = scanFootnotes(step);
+      expect(res.hasReference).toBe(false);
+      expect(res.hasDefinition).toBe(false);
+      if (step.length > 500) {
+        expect(res.resumedFrom).toBeGreaterThanOrEqual(lastResumedFrom);
+        lastResumedFrom = res.resumedFrom;
+        maxRescanTail = Math.max(maxRescanTail, step.length - res.resumedFrom);
+      }
+    }
+    expect(maxRescanTail).toBeLessThan(400);
+    expect(lastResumedFrom).toBeGreaterThan(sections.length - 400);
+    expect(parseMarkdownIntoBlocks(sections).length).toBeGreaterThan(100);
   });
 });

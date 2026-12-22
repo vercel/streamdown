@@ -309,4 +309,78 @@ Some text after.
     // No real footnotes, should parse into multiple blocks
     expect(blocks.length).toBeGreaterThan(1);
   });
+
+  it("should not treat footnote syntax inside inline code spans as footnotes", () => {
+    const cases = [
+      "# Guide\n\nUse `[^1]` and `[^note]` for references.\n\nMore text.\n",
+      "# Guide\n\nDefine with `[^1]: note text` in GFM.\n\nMore text.\n",
+      "# Regex\n\nMatch non-letters with `/[^a-z]/` or `` `[^0-9]` ``.\n\nMore text.\n",
+      "# Multi-tick\n\nInline ```[^1]``` and `` `[^foo]: bar` ``.\n\nMore text.\n",
+      "# Multiline\n\nSpan `first line\n[^1]\nthird line` ends here.\n\nMore text.\n",
+      "# Escapes\n\nDouble backslash \\\\`[^1]` and escaped first \\``[^note]`.\n\nMore text.\n",
+      "# Unmatched\n\nUnmatched `` before `[^1]` stays code.\n\nMore text.\n",
+      "# Table\n\n| Syntax | Meaning |\n| --- | --- |\n| `[^a-z]` | Regex |\n| `[^1]: x` | Def |\n\nAfter table.\n",
+    ];
+
+    for (const markdown of cases) {
+      expect(parseMarkdownIntoBlocks(markdown).length).toBeGreaterThan(1);
+    }
+  });
+
+  it("should not treat footnote syntax inside fenced or indented code blocks as footnotes", () => {
+    const cases = [
+      "# Backtick fence\n\n```js\nconst re = /[^a-z0-9_-]/g;\n// [^1]: example\n```\n\nAfter.\n",
+      "# Tilde fence\n\n~~~markdown\nText[^1].\n\n[^1]: Footnote inside tilde fence.\n~~~\n\nAfter.\n",
+      "# Nested fence\n\n````md\n```\n[^1]\n```\n````\n\nAfter.\n",
+      '# Unclosed fence\n\nIntro.\n\n```js\nconst re = /[^a-z]/;\nconst ref = "[^1]";',
+      "# Blockquote fence\n\n> ```\n> [^1]\n> [^1]: note\n> ```\n\nAfter.\n",
+      "# List fence\n\n- item\n\n  ```\n  [^1]\n  ```\n\nAfter.\n",
+      "# List inline fence\n\n- ```\n  [^1]\n  ```\n\nAfter.\n",
+      "# Indented code\n\nIntro.\n\n    const re = /[^a-z]/;\n    [^1]: indented\n\nAfter.\n",
+      "# Tab indented code\n\nIntro.\n\n\t[^1]\n\t[^1]: tabbed\n\nAfter.\n",
+      "# Indented code in list\n\n- item\n\n      [^1]\n\nAfter.\n",
+      "# Indented code after setext\n\nHeading\n===\n    [^1]\n\nAfter.\n",
+    ];
+
+    for (const markdown of cases) {
+      expect(parseMarkdownIntoBlocks(markdown).length).toBeGreaterThan(1);
+    }
+  });
+
+  it("should still detect real footnotes outside inline code and code blocks", () => {
+    const cases = [
+      "# Escaped ticks\n\nEscaped \\`[^1]\\` is prose.\n\n[^1]: Note.\n",
+      "# Backslash in code\n\nSpan `foo\\`[^1] is outside.\n\n[^1]: Note.\n",
+      "# Unmatched tick\n\nUse ` for code. See[^1].\n\n[^1]: Note.\n",
+      "# Blank line breaks span\n\nOpen `span\n\n[^1]` is prose.\n\n[^1]: Note.\n",
+      "# Adjacent code colon\n\nSee [^1]`:` here.\n\n[^1]: Note.\n",
+      "# Lazy paragraph continuation\n\nParagraph\n    [^1]\n\n[^1]: Note.\n",
+      "# List continuation paragraph\n\n- item\n\n    Second para[^1].\n\n[^1]: Note.\n",
+      "# After blockquote fence\n\n> ```\n> [^a]\n\nReal[^1].\n\n[^1]: Note.\n",
+      "# After list fence\n\n- ```\n  [^a]\nReal[^1].\n\n[^1]: Note.\n",
+      "# Real footnote after code block\n\n```js\nconst re = /[^a-z]/;\n```\n\nReal[^1].\n\n[^1]: Note.\n",
+    ];
+
+    for (const markdown of cases) {
+      expect(parseMarkdownIntoBlocks(markdown)).toEqual([markdown]);
+    }
+  });
+
+  it("should render code containing [^...] without creating a footnotes section", () => {
+    const markdown = [
+      "# Regex Guide",
+      "Use `[^a-z]` or `[^1]` in inline code.",
+      "```js\nconst re = /[^a-z0-9_]/g;\n// [^1]: not a footnote\n```",
+      "Final paragraph.",
+    ].join("\n\n");
+
+    const { container } = render(<Streamdown>{markdown}</Streamdown>);
+
+    expect(container.querySelector("section[data-footnotes]")).toBeNull();
+    expect(
+      container.querySelector('sup[data-streamdown="superscript"]')
+    ).toBeNull();
+    expect(container.textContent).toContain("[^a-z]");
+    expect(container.textContent).toContain("[^1]");
+  });
 });

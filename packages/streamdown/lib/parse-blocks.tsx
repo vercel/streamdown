@@ -1,8 +1,8 @@
 import { Lexer, type Token } from "marked";
 
-// Regex patterns moved to top level for performance
 // Footnote identifiers must be alphanumeric, underscore, or hyphen (e.g., [^1], [^note], [^my-note])
 // Previously used [^\]\s] which incorrectly matched regex character classes like [^\s...]
+const footnoteReferencePattern = /\[\^[\w-]{1,200}\](?!:)/;
 const footnoteDefinitionPattern = /\[\^[\w-]{1,200}\]:/;
 // Allow hyphens / colons so custom tags like <ai-thinking> are tracked across
 // blank-line interruptions (\w alone only matches [A-Za-z0-9_]).
@@ -13,8 +13,7 @@ const openingTagPattern = /<([A-Za-z][\w:-]*)[\s>/]/;
 // leading spaces before a definition (4+ is an indented code block).
 const linkDefinitionPattern = /^ {0,3}\[[^\]]+\]:/m;
 
-// These checks run on the whole document for every streaming update. Each
-// keeps the previous input and its result; when the new input extends it,
+// Keeps the previous input and its result; when the new input extends it,
 // only the region where a new match could end is tested again.
 interface ScanMemo {
   found: boolean;
@@ -24,46 +23,282 @@ interface ScanMemo {
 const extendsMemo = (memo: ScanMemo | null, input: string): memo is ScanMemo =>
   memo !== null &&
   input.length >= memo.input.length &&
-  input.startsWith(memo.input);
+  input.slice(0, memo.input.length) === memo.input;
 
-// The longest footnote match: "[^", a 200-character label, "]", one more.
-const footnoteWindow = 205;
-// A footnote reference is `[^label]` not followed by ":", that is
-// /\[\^[\w-]{1,200}\](?!:)/. Its `(?!:)` can drop a match at the very end of
-// the input once ":" arrives.
-// A match followed by a known non-colon character is permanent, so track
-// those and test the end of the input separately.
-const followedFootnoteReferencePattern = /\[\^[\w-]{1,200}\][^:]/;
-const trailingFootnoteReferencePattern = /\[\^[\w-]{1,200}\]$/;
+interface FootnoteMemo {
+  def: boolean;
+  input: string;
+  offset: number;
+  prefix: string;
+  ref: boolean;
+  stableDef: boolean;
+  stableRef: boolean;
+}
 
-let footnoteReferenceMemo: ScanMemo | null = null;
-let footnoteDefinitionMemo: ScanMemo | null = null;
+let footnoteMemo: FootnoteMemo | null = null;
+let noBracketMemo: { input: string; offset: number; prefix: string } | null =
+  null;
 let linkDefinitionMemo: ScanMemo | null = null;
 
-const footnoteTail = (memo: ScanMemo, input: string): string =>
-  input.slice(Math.max(0, memo.input.length - footnoteWindow));
-
-export const hasFootnoteReference = (input: string): boolean => {
-  const memo = footnoteReferenceMemo;
-  const followed = extendsMemo(memo, input)
-    ? memo.found ||
-      followedFootnoteReferencePattern.test(footnoteTail(memo, input))
-    : followedFootnoteReferencePattern.test(input);
-  footnoteReferenceMemo = { input, found: followed };
-  return (
-    followed ||
-    trailingFootnoteReferencePattern.test(input.slice(-footnoteWindow))
-  );
+const scanProseForFootnotes = (
+  text: string,
+  start: number,
+  end: number,
+  flags: { def: boolean; ref: boolean }
+): void => {
+  if ((flags.ref && flags.def) || start >= end) {
+    return;
+  }
+  const hit = text.indexOf("[^", start);
+  if (hit === -1 || hit >= end) {
+    return;
+  }
+  const slice = text.slice(hit, end);
+  flags.ref ||= footnoteReferencePattern.test(slice);
+  flags.def ||= footnoteDefinitionPattern.test(slice);
 };
 
-export const hasFootnoteDefinition = (input: string): boolean => {
-  const memo = footnoteDefinitionMemo;
-  const found = extendsMemo(memo, input)
-    ? memo.found || footnoteDefinitionPattern.test(footnoteTail(memo, input))
-    : footnoteDefinitionPattern.test(input);
-  footnoteDefinitionMemo = { input, found };
-  return found;
+const findClosingTicks = (text: string, from: number, len: number): number => {
+  for (let i = from; i < text.length; ) {
+    const t = text.indexOf("`", i);
+    if (t === -1) {
+      return -1;
+    }
+    let j = t + 1;
+    while (j < text.length && text.charCodeAt(j) === 96) {
+      j += 1;
+    }
+    if (j - t === len) {
+      return j;
+    }
+    i = j;
+  }
+  return -1;
 };
+
+// Scans a non-code block's raw text for footnotes outside CommonMark inline
+// code spans.
+const scanInlineForFootnotes = (
+  text: string,
+  flags: { def: boolean; ref: boolean }
+): void => {
+  if ((flags.ref && flags.def) || !text.includes("[^")) {
+    return;
+  }
+  if (!text.includes("`")) {
+    scanProseForFootnotes(text, 0, text.length, flags);
+    return;
+  }
+  const failed = new Set<number>();
+  let proseStart = 0;
+  for (let i = 0; i < text.length; ) {
+    const ch = text.charCodeAt(i);
+    if (ch === 92 && i + 1 < text.length) {
+      i += 2;
+      continue;
+    }
+    if (ch !== 96) {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < text.length && text.charCodeAt(j) === 96) {
+      j += 1;
+    }
+    const len = j - i;
+    const closerEnd = failed.has(len) ? -1 : findClosingTicks(text, j, len);
+    if (closerEnd !== -1) {
+      scanProseForFootnotes(text, proseStart, i, flags);
+      i = closerEnd;
+      proseStart = closerEnd;
+    } else {
+      failed.add(len);
+      i = j;
+    }
+  }
+  scanProseForFootnotes(text, proseStart, text.length, flags);
+};
+
+const scanTokensForFootnotes = (
+  tokens: Token[],
+  flags: { def: boolean; ref: boolean }
+): void => {
+  for (const token of tokens) {
+    if (flags.ref && flags.def) {
+      return;
+    }
+    if (token.type === "code" || token.type === "space") {
+      continue;
+    }
+    if (token.type === "blockquote" && token.tokens) {
+      scanTokensForFootnotes(token.tokens, flags);
+    } else if (token.type === "list") {
+      for (const item of token.items) {
+        scanTokensForFootnotes(item.tokens, flags);
+      }
+    } else {
+      scanInlineForFootnotes(token.raw, flags);
+    }
+  }
+};
+
+// Finds the last token boundary in `tokens` that cannot change when text is
+// appended: a blank line followed by at least two non-space blocks.
+const findStableTokenBoundary = (
+  tail: string,
+  tokens: Token[]
+): { count: number; length: number } => {
+  let nonSpaceAfter = 0;
+  let lastCandidate = -1;
+  for (let i = tokens.length - 1; i >= 0; i -= 1) {
+    if (nonSpaceAfter >= 2 && tokens[i].raw.endsWith(blankLineEnding)) {
+      lastCandidate = i;
+      break;
+    }
+    if (tokens[i].type !== "space") {
+      nonSpaceAfter += 1;
+    }
+  }
+  if (lastCandidate < 0) {
+    return { count: 0, length: 0 };
+  }
+  let length = 0;
+  for (let i = 0; i <= lastCandidate; i += 1) {
+    if (!tail.startsWith(tokens[i].raw, length)) {
+      return { count: 0, length: 0 };
+    }
+    length += tokens[i].raw.length;
+  }
+  return { count: lastCandidate + 1, length };
+};
+
+// Fast path when the input contains no "[^" at all: remember the line-aligned
+// prefix already checked so streaming chunks only inspect the new tail.
+const checkNoFootnoteBracket = (input: string): number => {
+  const prev = noBracketMemo;
+  const resumed =
+    prev !== null &&
+    prev.offset > 0 &&
+    input.length >= prev.offset &&
+    input.slice(0, prev.offset) === prev.prefix;
+  const from = resumed ? prev.offset - 1 : 0;
+  if (input.indexOf("[^", from) !== -1) {
+    noBracketMemo = null;
+    return -1;
+  }
+  const nl = input.lastIndexOf("\n");
+  const offset = nl > 0 ? nl + 1 : 0;
+  let prefix = "";
+  if (offset > 0) {
+    prefix =
+      resumed && prev !== null && offset === prev.offset
+        ? prev.prefix
+        : input.slice(0, offset);
+  }
+  noBracketMemo = { input, offset, prefix };
+  return from;
+};
+
+// Incremental code-aware footnote scan. Reuses marked's block tokenizer to skip
+// fenced and indented code blocks and checkpoints at stable blank-line block
+// boundaries so streaming updates scan only the trailing blocks.
+export const scanFootnotes = (
+  markdown: string
+): { hasDefinition: boolean; hasReference: boolean; resumedFrom: number } => {
+  if (noBracketMemo?.input === markdown) {
+    return {
+      hasDefinition: false,
+      hasReference: false,
+      resumedFrom: markdown.length,
+    };
+  }
+  const prev = footnoteMemo;
+  if (prev?.input === markdown) {
+    return {
+      hasDefinition: prev.def,
+      hasReference: prev.ref,
+      resumedFrom: markdown.length,
+    };
+  }
+  const input = markdown.includes("\r")
+    ? markdown.replace(lineEndingPattern, "\n")
+    : markdown;
+  const resumed =
+    prev !== null &&
+    prev.offset > 0 &&
+    input.length >= prev.offset &&
+    input.slice(0, prev.offset) === prev.prefix;
+  if (!resumed) {
+    const noBracketFrom = checkNoFootnoteBracket(markdown);
+    if (noBracketFrom !== -1) {
+      footnoteMemo = null;
+      return {
+        hasDefinition: false,
+        hasReference: false,
+        resumedFrom: noBracketFrom,
+      };
+    }
+  }
+  const startOffset = resumed ? prev.offset : 0;
+  const stable = {
+    def: resumed ? prev.stableDef : false,
+    ref: resumed ? prev.stableRef : false,
+  };
+  if (stable.ref && stable.def) {
+    footnoteMemo = {
+      def: true,
+      input: markdown,
+      offset: startOffset,
+      prefix: prev?.prefix ?? "",
+      ref: true,
+      stableDef: true,
+      stableRef: true,
+    };
+    return {
+      hasDefinition: true,
+      hasReference: true,
+      resumedFrom: startOffset,
+    };
+  }
+
+  const tail = startOffset > 0 ? input.slice(startOffset) : input;
+  const tokens = new Lexer({ gfm: true }).blockTokens(tail);
+  const boundary = findStableTokenBoundary(tail, tokens);
+  if (boundary.count > 0) {
+    scanTokensForFootnotes(tokens.slice(0, boundary.count), stable);
+  }
+  const final = { def: stable.def, ref: stable.ref };
+  scanTokensForFootnotes(tokens.slice(boundary.count), final);
+
+  const nextOffset = startOffset + boundary.length;
+  let prefix = "";
+  if (nextOffset > 0) {
+    prefix =
+      resumed && prev !== null && nextOffset === prev.offset
+        ? prev.prefix
+        : input.slice(0, nextOffset);
+  }
+  footnoteMemo = {
+    def: final.def,
+    input: markdown,
+    offset: nextOffset,
+    prefix,
+    ref: final.ref,
+    stableDef: stable.def,
+    stableRef: stable.ref,
+  };
+  return {
+    hasDefinition: final.def,
+    hasReference: final.ref,
+    resumedFrom: startOffset,
+  };
+};
+
+export const hasFootnoteReference = (input: string): boolean =>
+  scanFootnotes(input).hasReference;
+
+export const hasFootnoteDefinition = (input: string): boolean =>
+  scanFootnotes(input).hasDefinition;
 
 export const hasLinkDefinition = (input: string): boolean => {
   const memo = linkDefinitionMemo;
