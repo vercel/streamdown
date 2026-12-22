@@ -305,6 +305,22 @@ describe("Table Utils", () => {
         );
       });
 
+      it("keeps adjacent formulas separate when formatting is removed", () => {
+        const table = getTable(
+          renderStreamdown("| A |\n| --- |\n| **$$x$$**$$y$$ |")
+        );
+        expect(getAnnotations(table)).toEqual(["x", "y"]);
+
+        const markdown = tableDataToMarkdown(
+          extractTableDataFromElement(table)
+        );
+        const restored = getTable(renderStreamdown(markdown));
+        expect(getAnnotations(restored)).toEqual(["x", "y"]);
+        expect(extractTableDataFromElement(restored)).toEqual(
+          extractTableDataFromElement(table)
+        );
+      });
+
       it("keeps math inside a link", () => {
         const link = document.createElement("a");
         link.setAttribute("href", "https://example.com/docs");

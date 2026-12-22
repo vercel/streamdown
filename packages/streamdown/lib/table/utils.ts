@@ -542,7 +542,13 @@ const escapeCellKeepingTokens = (
     if (escapeBang) {
       prefix = prefix.slice(0, -1);
     }
-    result += escapeText(prefix) + (escapeBang ? "\\!" : "") + markdown;
+    // Adjacent math fences would merge into one longer dollar run.
+    const separator =
+      token.markdown === undefined && prefix === "" && result.endsWith("$")
+        ? "<!-- -->"
+        : "";
+    result +=
+      escapeText(prefix) + separator + (escapeBang ? "\\!" : "") + markdown;
     position = start + source.length;
   }
   return result + escapeText(cell.slice(position));
@@ -552,8 +558,9 @@ const escapeCellKeepingTokens = (
 // Count padded body cells and synthetic header/separator cells too. The estimate allows five
 // code units per input code unit (the largest escape is & -> &amp;), plus
 // whatever a formula's Markdown adds beyond that for its TeX: at most one
-// more per code unit (| -> \vert plus a space) and eight for the fences and
-// padding, which is estimated without serialising the formula.
+// more per code unit (| -> \vert plus a space), eight for the fences and
+// padding, and eight for an adjacent-formula separator, estimated without
+// serialising the formula.
 const maxMarkdownCells = 100_000;
 const maxMarkdownOutputSize = 5_000_000;
 
@@ -562,7 +569,7 @@ const getTokenOverhead = (tokens: CellToken[] = []): number => {
   for (const { source, markdown } of tokens) {
     overhead +=
       markdown === undefined
-        ? source.length + 8
+        ? source.length + 16
         : Math.max(0, markdown.length - source.length * 5);
   }
   return overhead;
