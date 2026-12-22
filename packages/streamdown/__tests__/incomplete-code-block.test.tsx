@@ -143,6 +143,18 @@ describe("hasIncompleteCodeFence utility", () => {
     expect(hasIncompleteCodeFence(`${open}\`\`\``)).toBe(false);
     expect(hasIncompleteCodeFence(`${open}\`\`\`${eol}`)).toBe(false);
   });
+
+  it.each([
+    ["a numbered list", "10. Run:\n\n    ```js\n    a", "\n    ```"],
+    ["a nested list", "- a\n  - b\n\n    ```js\n    a", "\n    ```"],
+    ["a list marker line", "- ```js\n  a", "\n  ```"],
+    ["a blockquote", "> ```js\n> a", "\n> ```"],
+    ["a list in a blockquote", "> - a\n>\n>   ```js\n>   a", "\n>   ```"],
+    ["a CRLF list", "- ```js\r\n  a", "\r\n  ```\r\n"],
+  ])("should track a fence in %s", (_name, open, close) => {
+    expect(hasIncompleteCodeFence(open)).toBe(true);
+    expect(hasIncompleteCodeFence(open + close)).toBe(false);
+  });
 });
 
 describe("hasTable utility", () => {
@@ -290,6 +302,12 @@ describe("useIsCodeFenceIncomplete while streaming", () => {
     expect(
       streamLines([`${fence}md\n# Title`, `${fence}js`, "const a = 1;", fence])
     ).toEqual([true, true, true, false]);
+  });
+
+  it("should stay true until the closing fence in a list item", () => {
+    expect(
+      streamLines(["- ```js", "  const a = 1;", "  ```", "- next"])
+    ).toEqual([true, true, false, false]);
   });
 
   it("should stay true until the closing fence in a CRLF footnote document", () => {
