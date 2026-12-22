@@ -58,6 +58,12 @@ describe("comparison operators in list items (#376)", () => {
     expect(remend(input)).toBe(expected);
   });
 
+  it("does not borrow a number from a later line to form a comparison", () => {
+    for (const input of ["- >\n\n2026 forecast", "1. >\r\n   1. Details"]) {
+      expect(remend(input)).toBe(input);
+    }
+  });
+
   it("should not escape > in actual blockquotes (no list marker)", () => {
     expect(remend("> Some blockquote")).toBe("> Some blockquote");
     expect(remend("> 25 is a number")).toBe("> 25 is a number");
