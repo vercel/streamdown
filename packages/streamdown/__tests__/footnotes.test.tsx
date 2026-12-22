@@ -359,6 +359,11 @@ Some text after.
       "# After blockquote fence\n\n> ```\n> [^a]\n\nReal[^1].\n\n[^1]: Note.\n",
       "# After list fence\n\n- ```\n  [^a]\nReal[^1].\n\n[^1]: Note.\n",
       "# Real footnote after code block\n\n```js\nconst re = /[^a-z]/;\n```\n\nReal[^1].\n\n[^1]: Note.\n",
+      "# Quoted fence inside top-level code sample\n\n```markdown\n> ```\n```\n\nReal[^1].\n\n[^1]: Note.\n",
+      "# Double-quoted fence inside single-quoted code sample\n\n> ```markdown\n> > ```\n> ```\n\nReal[^1].\n\n[^1]: Note.\n",
+      "# Triple backticks inside HTML comment\n\n<!--\n```\n-->\n\nReal[^1].\n\n[^1]: Note.\n",
+      "# Triple backticks inside pre HTML block\n\n<pre>\n```\n</pre>\n\nReal[^1].\n\n[^1]: Note.\n",
+      "# Triple backticks inside div HTML block\n\n<div>\n```\n</div>\n\nReal[^1].\n\n[^1]: Note.\n",
     ];
 
     for (const markdown of cases) {

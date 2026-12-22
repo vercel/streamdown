@@ -28,9 +28,15 @@ interface OpenFence {
   quoteDepth: number;
 }
 
+interface OpenHtmlBlock {
+  end: string;
+  quoteDepth: number;
+}
+
 interface FootnoteCheckpoint {
   def: boolean;
   fence: OpenFence | null;
+  html: OpenHtmlBlock | null;
   inParagraph: boolean;
   listIndent: number;
   offset: number;
@@ -48,6 +54,7 @@ interface FootnoteMemo {
 const emptyFootnoteCheckpoint: FootnoteCheckpoint = {
   def: false,
   fence: null,
+  html: null,
   inParagraph: false,
   listIndent: 0,
   offset: 0,
@@ -203,11 +210,12 @@ const isSpacesOnly = (text: string, start: number, end: number): boolean => {
 const skipQuoteMarkers = (
   text: string,
   start: number,
-  end: number
+  end: number,
+  maxDepth = Number.POSITIVE_INFINITY
 ): { depth: number; pos: number } => {
   let pos = start;
   let depth = 0;
-  while (pos < end) {
+  while (pos < end && depth < maxDepth) {
     let i = pos;
     let spaces = 0;
     while (i < end && text.charCodeAt(i) === 32 && spaces < 4) {
@@ -265,78 +273,30 @@ const matchFenceRun = (
   return after - pos >= 3 ? { after, char: ch, len: after - pos } : null;
 };
 
+const atxHeadingPattern = /^#{1,6}(?:[ \t]|$)/;
+const setextUnderlinePattern = /^(?:=+|-+)[ \t]*$/;
+const thematicBreakPattern =
+  /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const listMarkerPattern = /^(?:[-+*]|(\d{1,9})[.)])(?:[ \t]+|$)/;
+const htmlTagPattern = /^<(\/?)([a-z][a-z0-9]{0,11})(?:[ \t>]|(\/)>|$)/i;
+const htmlRawBlockTags = new Set(["pre", "script", "style", "textarea"]);
+const htmlBlockTags = new Set(
+  "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul".split(
+    " "
+  )
+);
+
 const isBlockBreakLine = (
   text: string,
   pos: number,
   end: number,
   inParagraph: boolean
 ): boolean => {
-  const ch = text.charCodeAt(pos);
-  if (ch === 61 && inParagraph) {
-    let i = pos + 1;
-    while (i < end && text.charCodeAt(i) === 61) {
-      i += 1;
-    }
-    return isSpacesOnly(text, i, end);
-  }
-  if (ch !== 45 && ch !== 42 && ch !== 95) {
-    return false;
-  }
-  let count = 0;
-  let sawSpace = false;
-  let splitBySpace = false;
-  for (let i = pos; i < end; i += 1) {
-    const c = text.charCodeAt(i);
-    if (c === ch) {
-      if (sawSpace) {
-        splitBySpace = true;
-      }
-      count += 1;
-    } else if (c === 32 || c === 9) {
-      sawSpace = true;
-    } else {
-      return false;
-    }
-  }
-  return count >= 3 || (inParagraph && ch === 45 && !splitBySpace);
-};
-
-const isAtxHeadingLine = (text: string, pos: number, end: number): boolean => {
-  let i = pos;
-  while (i < end && text.charCodeAt(i) === 35 && i - pos < 7) {
-    i += 1;
-  }
-  if (i === pos || i - pos > 6) {
-    return false;
-  }
-  return i === end || text.charCodeAt(i) === 32 || text.charCodeAt(i) === 9;
-};
-
-const findOrderedMarkerEnd = (
-  text: string,
-  pos: number,
-  end: number,
-  inParagraph: boolean
-): number => {
-  let i = pos;
-  while (i < end && i - pos < 9) {
-    const c = text.charCodeAt(i);
-    if (c < 48 || c > 57) {
-      break;
-    }
-    i += 1;
-  }
-  if (i === pos || i >= end) {
-    return -1;
-  }
-  const delim = text.charCodeAt(i);
-  if (delim !== 46 && delim !== 41) {
-    return -1;
-  }
-  if (inParagraph && Number(text.slice(pos, i)) !== 1) {
-    return -1;
-  }
-  return i + 1;
+  const seg = text.slice(pos, end);
+  return (
+    (inParagraph && setextUnderlinePattern.test(seg)) ||
+    thematicBreakPattern.test(seg)
+  );
 };
 
 const matchListMarkerLen = (
@@ -345,29 +305,91 @@ const matchListMarkerLen = (
   end: number,
   inParagraph: boolean
 ): number => {
-  const ch = text.charCodeAt(pos);
-  const after =
-    ch === 45 || ch === 42 || ch === 43
-      ? pos + 1
-      : findOrderedMarkerEnd(text, pos, end, inParagraph);
-  if (after === -1) {
+  const match = listMarkerPattern.exec(text.slice(pos, end));
+  if (!match) {
     return 0;
   }
-  if (after === end) {
-    return inParagraph ? 0 : after - pos;
-  }
-  const next = text.charCodeAt(after);
-  if (next !== 32 && next !== 9) {
-    return 0;
-  }
-  let content = after;
-  while (
-    content < end &&
-    (text.charCodeAt(content) === 32 || text.charCodeAt(content) === 9)
+  const len = match[0].length;
+  if (
+    inParagraph &&
+    (pos + len === end || (match[1] !== undefined && Number(match[1]) !== 1))
   ) {
-    content += 1;
+    return 0;
   }
-  return inParagraph && content === end ? 0 : content - pos;
+  return len;
+};
+
+// Matches CommonMark Section 4.6 HTML block types 1-6 and returns the closing
+// delimiter ("-->", "?>", ">", "]]>", "</pre>", etc., or "\n" for blank line).
+const matchHtmlBlockEnd = (text: string, pos: number, end: number): string => {
+  if (pos + 1 >= end || text.charCodeAt(pos) !== 60) {
+    return "";
+  }
+  const next = text.charCodeAt(pos + 1);
+  if (next === 63) {
+    return "?>";
+  }
+  if (next === 33) {
+    if (text.startsWith("<!--", pos)) {
+      return "-->";
+    }
+    if (text.startsWith("<![CDATA[", pos)) {
+      return "]]>";
+    }
+    const third = pos + 2 < end ? text.charCodeAt(pos + 2) : 0;
+    return (third >= 65 && third <= 90) || (third >= 97 && third <= 122)
+      ? ">"
+      : "";
+  }
+  const match = htmlTagPattern.exec(text.slice(pos, Math.min(end, pos + 18)));
+  if (!match) {
+    return "";
+  }
+  const tag = match[2].toLowerCase();
+  if (!(match[1] || match[3]) && htmlRawBlockTags.has(tag)) {
+    return `</${tag}>`;
+  }
+  return htmlBlockTags.has(tag) ? "\n" : "";
+};
+
+const lineClosesHtmlBlock = (
+  input: string,
+  start: number,
+  end: number,
+  endMarker: string
+): boolean => {
+  const seg = input.slice(start, end);
+  return endMarker.startsWith("</")
+    ? seg.toLowerCase().includes(endMarker)
+    : seg.includes(endMarker);
+};
+
+const stepHtmlLine = (
+  input: string,
+  lineStart: number,
+  lineEnd: number,
+  s: FootnoteCheckpoint
+): boolean => {
+  const html = s.html as OpenHtmlBlock;
+  const q = skipQuoteMarkers(input, lineStart, lineEnd, html.quoteDepth);
+  if (q.depth < html.quoteDepth) {
+    s.html = null;
+    s.inParagraph = false;
+    s.listIndent = 0;
+    return false;
+  }
+  if (html.end === "\n") {
+    if (isSpacesOnly(input, q.pos, lineEnd)) {
+      s.html = null;
+      s.inParagraph = false;
+    }
+    return true;
+  }
+  if (lineClosesHtmlBlock(input, q.pos, lineEnd, html.end)) {
+    s.html = null;
+    s.inParagraph = false;
+  }
+  return true;
 };
 
 const stepFenceLine = (
@@ -377,7 +399,7 @@ const stepFenceLine = (
   s: FootnoteCheckpoint
 ): boolean => {
   const fence = s.fence as OpenFence;
-  const q = skipQuoteMarkers(input, lineStart, lineEnd);
+  const q = skipQuoteMarkers(input, lineStart, lineEnd, fence.quoteDepth);
   const { indent, pos } = measureIndent(input, q.pos, lineEnd);
   if (
     q.depth < fence.quoteDepth ||
@@ -412,6 +434,16 @@ const openFenceOrHeading = (
   endBlock: () => void,
   s: FootnoteCheckpoint
 ): boolean => {
+  const htmlEnd = matchHtmlBlockEnd(input, pos, lineEnd);
+  if (htmlEnd !== "") {
+    endBlock();
+    const closesSameLine =
+      htmlEnd !== "\n" && lineClosesHtmlBlock(input, pos, lineEnd, htmlEnd);
+    if (!closesSameLine) {
+      s.html = { end: htmlEnd, quoteDepth };
+    }
+    return true;
+  }
   const run = matchFenceRun(input, pos, lineEnd);
   if (
     run &&
@@ -426,7 +458,7 @@ const openFenceOrHeading = (
     };
     return true;
   }
-  if (isAtxHeadingLine(input, pos, lineEnd)) {
+  if (atxHeadingPattern.test(input.slice(pos, Math.min(lineEnd, pos + 8)))) {
     endBlock();
     scanInlineForFootnotes(input, lineStart, lineEnd, s);
     return true;
@@ -548,6 +580,22 @@ const midLineCheckpoint = (
     : { ...s, def: committed.def, offset: cut, ref: committed.ref };
 };
 
+const stepFootnoteLine = (
+  input: string,
+  lineStart: number,
+  lineEnd: number,
+  s: FootnoteCheckpoint,
+  flush: () => void
+): boolean => {
+  if (s.fence !== null && stepFenceLine(input, lineStart, lineEnd, s)) {
+    return true;
+  }
+  if (s.html !== null && stepHtmlLine(input, lineStart, lineEnd, s)) {
+    return true;
+  }
+  return stepBlockLine(input, lineStart, lineEnd, s, flush);
+};
+
 const isMidLineStart = (
   input: string,
   lineStart: number,
@@ -583,9 +631,7 @@ const scanFootnoteLines = (
     cursor = next;
     const blockDone =
       !isMidLineStart(input, lineStart, start.offset) &&
-      (s.fence !== null && stepFenceLine(input, lineStart, lineEnd, s)
-        ? true
-        : stepBlockLine(input, lineStart, lineEnd, s, flush));
+      stepFootnoteLine(input, lineStart, lineEnd, s, flush);
     if (blockDone) {
       if (committable) {
         checkpoint = { ...s, offset: next };
