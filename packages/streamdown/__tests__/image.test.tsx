@@ -106,6 +106,7 @@ describe("ImageComponent", () => {
     const mockBlob = new Blob(["image data"], { type: "image/png" });
 
     (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
       blob: async () => mockBlob,
     });
 
@@ -138,6 +139,7 @@ describe("ImageComponent", () => {
     const mockBlob = new Blob(["image data"], { type: "image/jpeg" });
 
     (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
       blob: async () => mockBlob,
     });
 
@@ -172,6 +174,7 @@ describe("ImageComponent", () => {
     });
 
     (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
       blob: async () => mockBlob,
     });
 
@@ -216,6 +219,7 @@ describe("ImageComponent", () => {
     for (const { type, extension } of testCases) {
       const mockBlob = new Blob(["data"], { type });
       (global.fetch as any).mockResolvedValueOnce({
+        ok: true,
         blob: async () => mockBlob,
       });
 
@@ -252,6 +256,7 @@ describe("ImageComponent", () => {
     const mockBlob = new Blob(["data"], { type: "image/png" });
 
     (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
       blob: async () => mockBlob,
     });
 
@@ -288,6 +293,7 @@ describe("ImageComponent", () => {
     const mockBlob = new Blob(["data"], { type: "image/png" });
 
     (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
       blob: async () => mockBlob,
     });
 
@@ -344,6 +350,46 @@ describe("ImageComponent", () => {
     });
   });
 
+  it("should open the image instead of saving the error page when the server responds with an error", async () => {
+    const { save } = await import("../lib/utils");
+    const mockWindowOpen = vi.fn();
+    global.window.open = mockWindowOpen;
+
+    (global.fetch as any).mockResolvedValueOnce(
+      new Response("<Error>Request has expired</Error>", {
+        status: 403,
+        headers: { "Content-Type": "application/xml" },
+      })
+    );
+
+    const { container } = render(
+      <ImageComponent
+        alt="Test"
+        node={null as any}
+        src="https://example.com/image.png"
+      />
+    );
+
+    const img = container.querySelector('img[data-streamdown="image"]');
+    if (img) {
+      fireEvent.load(img);
+    }
+
+    const button = container.querySelector('button[title="Download image"]');
+    expect(button).toBeTruthy();
+    if (button) {
+      fireEvent.click(button);
+    }
+
+    await waitFor(() => {
+      expect(mockWindowOpen).toHaveBeenCalledWith(
+        "https://example.com/image.png",
+        "_blank"
+      );
+    });
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("should not attempt download when src is undefined in download handler", async () => {
     const { save } = await import("../lib/utils");
 
@@ -369,6 +415,7 @@ describe("ImageComponent", () => {
     const mockBlob = new Blob(["data"], { type: "image/png" });
 
     (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
       blob: async () => mockBlob,
     });
 
