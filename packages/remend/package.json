@@ -1,6 +1,6 @@
 {
   "name": "remend",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "description": "Self-healing markdown. Intelligently parses and styles incomplete Markdown blocks.",
   "homepage": "https://streamdown.ai/docs/termination",
   "repository": {

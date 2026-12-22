@@ -1,5 +1,12 @@
 # @streamdown/code
 
+## 2.0.2
+
+### Patch Changes
+
+- 2974a7f: Highlight code with unnamed custom themes and keep colors separate when themes share a name.
+- a025b57: Load a language or theme again after it fails to load, instead of leaving its code blocks unhighlighted until the page reloads.
+
 ## 2.0.1
 
 ### Patch Changes
