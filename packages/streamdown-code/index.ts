@@ -365,6 +365,7 @@ const getHighlighter = (
   });
 
   highlighterCache.set(cacheKey, highlighterPromise);
+  highlighterPromise.catch(() => highlighterCache.delete(cacheKey));
   return highlighterPromise;
 };
 
