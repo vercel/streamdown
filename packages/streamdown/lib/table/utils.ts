@@ -29,20 +29,39 @@ const imageToMarkdown = (img: Element): string =>
   `![${escapeImageAlt(img.getAttribute("alt") ?? "")}](${encodeImageSrc(img.getAttribute("src") ?? "")})`;
 
 const lineEndingPattern = /\r\n|[\r\n]/g;
-const texPipePattern = /(\\*)\|([a-zA-Z]?)/g;
+const asciiLetterPattern = /^[a-zA-Z]$/;
 const dollarRunPattern = /\$+/g;
 
 // GFM ends a table cell at an unescaped |, and an escaped \| stays escaped
 // inside math, so pipes are written as the equivalent \vert and \Vert. A
 // following letter is kept apart so it does not extend the command name.
-const escapeTexPipes = (tex: string): string =>
-  tex.replace(texPipePattern, (_, slashes: string, letter: string) => {
-    const command =
-      slashes.length % 2 === 1
-        ? `${slashes.slice(1)}\\Vert`
-        : `${slashes}\\vert`;
-    return letter ? `${command} ${letter}` : command;
-  });
+// A single pass: the backslashes before each pipe are counted back only as
+// far as the previous pipe, so every character is visited a bounded number
+// of times however long a backslash run is.
+const escapeTexPipes = (tex: string): string => {
+  let result = "";
+  let position = 0;
+  let index = tex.indexOf("|");
+  while (index !== -1) {
+    let slashes = 0;
+    while (index - slashes > position && tex[index - slashes - 1] === "\\") {
+      slashes += 1;
+    }
+    // With an odd run, the last backslash and the pipe form \|
+    const escaped = slashes % 2 === 1;
+    result +=
+      tex.slice(position, escaped ? index - 1 : index) +
+      (escaped ? "\\Vert" : "\\vert");
+    position = index + 1;
+    const next = tex.charAt(position);
+    if (asciiLetterPattern.test(next)) {
+      result += ` ${next}`;
+      position += 1;
+    }
+    index = tex.indexOf("|", position);
+  }
+  return result + tex.slice(position);
+};
 
 // Serialises TeX as inline math. Math closes on a $ sequence exactly as long
 // as the one that opened it, so the fence is the shortest (at least $$, which
@@ -69,10 +88,11 @@ const mathToMarkdown = (tex: string): string => {
 
 // Where a real <img>, <a href> or rendered KaTeX expression was serialised
 // within a cell's text. The text holds `source`, and a Markdown export writes
-// `markdown` in its place: the same string for images and links, while a
-// formula is plain TeX in the text and delimited math in Markdown.
+// `markdown` in its place: the same string for images and links. A formula
+// has no `markdown`: its text is plain TeX, and only a Markdown export turns
+// it into delimited math, after the export budget has been checked.
 interface CellToken {
-  markdown: string;
+  markdown?: string;
   source: string;
   start: number;
 }
@@ -121,11 +141,7 @@ function extractCellText(node: Node, cell: CellText): void {
       )
       ?.textContent?.trim();
     if (tex) {
-      cell.tokens.push({
-        start: cell.text.length,
-        source: tex,
-        markdown: mathToMarkdown(tex),
-      });
+      cell.tokens.push({ start: cell.text.length, source: tex });
       cell.text += tex;
       return;
     }
@@ -510,7 +526,8 @@ const escapeCellKeepingTokens = (
 
   let result = "";
   let position = 0;
-  for (const { start, source, markdown } of tokens) {
+  for (const token of tokens) {
+    const { start, source } = token;
     // Skip tokens whose position no longer matches (e.g. the cell was edited)
     if (
       start < position ||
@@ -518,6 +535,7 @@ const escapeCellKeepingTokens = (
     ) {
       continue;
     }
+    const markdown = token.markdown ?? mathToMarkdown(source);
     let prefix = cell.slice(position, start);
     // Links start with "[", images with "![", so this only protects links.
     const escapeBang = markdown.startsWith("[") && prefix.endsWith("!");
@@ -533,14 +551,19 @@ const escapeCellKeepingTokens = (
 // Bound synchronous serialization before allocating escaped cells or output rows.
 // Count padded body cells and synthetic header/separator cells too. The estimate allows five
 // code units per input code unit (the largest escape is & -> &amp;), plus
-// whatever a formula's Markdown adds beyond that for its TeX.
+// whatever a formula's Markdown adds beyond that for its TeX: at most one
+// more per code unit (| -> \vert plus a space) and eight for the fences and
+// padding, which is estimated without serialising the formula.
 const maxMarkdownCells = 100_000;
 const maxMarkdownOutputSize = 5_000_000;
 
 const getTokenOverhead = (tokens: CellToken[] = []): number => {
   let overhead = 0;
   for (const { source, markdown } of tokens) {
-    overhead += Math.max(0, markdown.length - source.length * 5);
+    overhead +=
+      markdown === undefined
+        ? source.length + 8
+        : Math.max(0, markdown.length - source.length * 5);
   }
   return overhead;
 };

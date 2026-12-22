@@ -275,6 +275,36 @@ describe("Table Utils", () => {
         expect(restoredTex).toBe(body);
       });
 
+      it.each([
+        ["no pipe", "", ""],
+        ["a pipe at the end", "|", "\\vert"],
+      ])("exports a long backslash run with %s in linear time", (_, suffix, written) => {
+        const run = "\\".repeat(50_000);
+        const tex = `x${run}${suffix}`;
+        const table = createTable([[createKatex(tex)]]);
+
+        const startTime = performance.now();
+        const data = extractTableDataFromElement(table);
+        expect(data.rows).toEqual([[tex]]);
+        expect(tableDataToCSV(data)).toBe(tex);
+        expect(tableDataToTSV(data)).toBe(tex);
+        // An even run leaves the pipe unescaped, so it is written as \vert
+        expect(tableDataToMarkdown(data)).toBe(
+          `|  |\n| --- |\n| $$x${run}${written}$$ |`
+        );
+        expect(performance.now() - startTime).toBeLessThan(1000);
+      });
+
+      it("writes escaped and adjacent pipes in one pass", () => {
+        const table = createTable([
+          [createKatex("||a \\|b \\\\|c \\\\\\|d |1|")],
+        ]);
+
+        expect(tableDataToMarkdown(extractTableDataFromElement(table))).toBe(
+          "|  |\n| --- |\n| $$\\vert\\vert a \\Vert b \\\\\\vert c \\\\\\Vert d \\vert1\\vert$$ |"
+        );
+      });
+
       it("keeps math inside a link", () => {
         const link = document.createElement("a");
         link.setAttribute("href", "https://example.com/docs");
