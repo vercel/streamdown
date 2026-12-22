@@ -470,6 +470,10 @@ const ErrorWithLogging = ({
 };
 ```
 
+## URL Restrictions
+
+When a `rehype-harden` entry in `rehypePlugins` restricts URLs or a `urlTransform` callback is provided, images and links inside a diagram follow it too, HTML labels are turned off, and diagram sources are capped at 50,000 characters. Set `mermaid={{ unsecureRawMermaidRender: true }}` to opt out. See [Mermaid Diagrams](/docs/security#mermaid-diagrams) in the security guide.
+
 ## Interactive Controls
 
 Each Mermaid diagram includes interactive controls:

@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import type { UrlPolicy } from "./mermaid/harden";
 import type { MermaidConfig, ThemeInput } from "./plugin-types";
 import type { CSVSeparator } from "./table/utils";
 
@@ -65,6 +66,15 @@ export interface MermaidErrorComponentProps {
 export interface MermaidOptions {
   config?: MermaidConfig | undefined;
   errorComponent?: React.ComponentType<MermaidErrorComponentProps> | undefined;
+  /**
+   * Render diagrams exactly as Mermaid produces them, without applying the
+   * `rehype-harden` URL restrictions from `rehypePlugins` (HTML labels stay
+   * on, and images and links are not checked). Only use this when you
+   * restrict requests yourself, for example with a Content Security Policy:
+   * otherwise a diagram can load any image URL, which can leak data.
+   * @default false
+   */
+  unsecureRawMermaidRender?: boolean | undefined;
 }
 
 export type PortalTarget = HTMLElement | null | (() => HTMLElement | null);
@@ -86,6 +96,12 @@ export interface StreamdownContextType {
   shikiTheme: [ThemeInput, ThemeInput];
   /** Max height for tables. @default 300 */
   tableMaxHeight: number | string;
+  /**
+   * URL restrictions from `rehypePlugins` (`rehype-harden`), which diagrams
+   * rendered by plugins must follow as well. `undefined` when nothing
+   * restricts URLs or `mermaid.unsecureRawMermaidRender` is set.
+   */
+  urlPolicy?: UrlPolicy | undefined;
 }
 
 export const defaultShikiTheme: [ThemeInput, ThemeInput] = [
@@ -108,6 +124,7 @@ const defaultStreamdownContext: StreamdownContextType = {
   linkSafety: defaultLinkSafetyConfig,
   portal: undefined,
   tableMaxHeight: 300,
+  urlPolicy: undefined,
 };
 
 export const StreamdownContext = createContext<StreamdownContextType>(

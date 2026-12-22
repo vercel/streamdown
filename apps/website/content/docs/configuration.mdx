@@ -267,6 +267,12 @@ The `mermaid` prop accepts an object with the following properties:
         "Custom React component for handling Mermaid rendering errors",
       type: "React.ComponentType<MermaidErrorComponentProps>",
     },
+    unsecureRawMermaidRender: {
+      description:
+        "Render diagrams exactly as Mermaid produces them, skipping the rehype-harden URL restrictions (HTML labels stay on, images and links are not checked). Only use with your own protection such as a CSP.",
+      type: "boolean",
+      default: "false",
+    },
   }}
 />
 

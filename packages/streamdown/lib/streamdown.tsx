@@ -46,6 +46,7 @@ import {
   Markdown,
   type Options,
 } from "./markdown";
+import { getUrlPolicy, getUrlPolicyKey } from "./mermaid/harden";
 import { parseMarkdownIntoBlocks } from "./parse-blocks";
 import { PluginContext } from "./plugin-context";
 import type { PluginConfig, ThemeInput } from "./plugin-types";
@@ -998,6 +999,24 @@ const useStreamdown = (
   // Stable key so inline arrays don't defeat memoization.
   const rawLanguagesKey = serializeLanguages(codeBlockRawLanguages);
 
+  // Diagrams are rendered by plugins, outside the rehype pipeline, so they get
+  // the pipeline's URL restrictions through context. Keyed by value so inline
+  // `rehypePlugins` arrays don't re-render every diagram on each update.
+  const skipMermaidHardening = mermaid?.unsecureRawMermaidRender;
+  const nextUrlPolicy = useMemo(
+    () =>
+      skipMermaidHardening
+        ? undefined
+        : getUrlPolicy(rehypePlugins, props.urlTransform),
+    [rehypePlugins, skipMermaidHardening, props.urlTransform]
+  );
+  const urlPolicyKey = getUrlPolicyKey(nextUrlPolicy);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by urlPolicyKey for value equality
+  const urlPolicy = useMemo(
+    () => nextUrlPolicy,
+    [urlPolicyKey, nextUrlPolicy?.urlTransform]
+  );
+
   // Combined context value - single object reduces React tree overhead
   const contextValue = useMemo<StreamdownContextType>(
     () => ({
@@ -1012,6 +1031,7 @@ const useStreamdown = (
       linkSafety,
       portal,
       tableMaxHeight,
+      urlPolicy,
     }),
     [
       codeBlockMaxHeight,
@@ -1026,6 +1046,7 @@ const useStreamdown = (
       portal,
       plugins?.code,
       tableMaxHeight,
+      urlPolicy,
     ]
   );
 
