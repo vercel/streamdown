@@ -99,7 +99,7 @@ With `dir="auto"`:
     },
     fallbackComponent: {
       description:
-        "Fallback renderer for HTML tags or allowedTags entries that have no matching key in components. Built-in and explicit components entries always win — this is not a full unstyled mode. See Components.",
+        "Fallback renderer for HTML tags or allowedTags entries that have no matching key in components. Built-in and explicit components entries always win; to render the built-ins without their Tailwind classes, use unstyled. See Components.",
       type: "React.ComponentType<Record<string, unknown> & ExtraProps>",
     },
     allowedTags: {
@@ -116,6 +116,12 @@ With `dir="auto"`:
       description:
         "Tailwind CSS prefix prepended to all utility classes. Enables Tailwind v4 prefix() support. User-supplied className values are also prefixed.",
       type: "string",
+    },
+    unstyled: {
+      description:
+        "Render without Streamdown's Tailwind classes, for apps that style it with their own CSS. className values and data-streamdown attributes are kept. See Styling.",
+      type: "boolean",
+      default: "false",
     },
   }}
 />

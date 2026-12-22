@@ -120,10 +120,10 @@ export const LinkSafetyModal = ({
         </div>
 
         <div
-          className={cn(
+          className={cn([
             "break-all rounded-md bg-muted p-3 font-mono text-sm",
-            url.length > 100 && "max-h-32 overflow-y-auto"
-          )}
+            url.length > 100 && "max-h-32 overflow-y-auto",
+          ])}
         >
           {url}
         </div>

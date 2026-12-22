@@ -96,6 +96,8 @@ export interface StreamdownContextType {
   shikiTheme: [ThemeInput, ThemeInput];
   /** Max height for tables. @default 300 */
   tableMaxHeight: number | string;
+  /** Render without Streamdown's own Tailwind classes. @default false */
+  unstyled?: boolean | undefined;
   /**
    * URL restrictions from `rehypePlugins` (`rehype-harden`), which diagrams
    * rendered by plugins must follow as well. `undefined` when nothing

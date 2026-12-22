@@ -327,6 +327,88 @@ This transforms all internal utility classes from `flex` to `tw:flex`, `items-ce
   The prefix also applies to user-supplied `className` values. If you pass `className="prose max-w-none"`, Streamdown outputs `tw:prose tw:max-w-none`.
 </Callout>
 
+## Without Tailwind CSS
+
+To style Streamdown with your own CSS instead of Tailwind, pass `unstyled`. Streamdown then renders none of its Tailwind classes, so it needs no Tailwind setup:
+
+```tsx title="app/page.tsx"
+<Streamdown className="markdown" unstyled>
+  {markdown}
+</Streamdown>
+```
+
+With `unstyled`:
+
+- Elements only carry the classes you pass, like `className`, and the ones the Markdown brings, like a code fence's `language-*` class.
+- Every element keeps its `data-streamdown` attribute, so the [selectors above](#available-selectors) still apply.
+- Highlighted code keeps its theme colors as inline styles, as in Shiki's own HTML.
+- Failed images stay hidden, and code blocks and tables taller than `codeBlockMaxHeight` or `tableMaxHeight` scroll, without any CSS.
+
+The controls still work, but where they sit is up to your CSS. This stylesheet covers the parts that need CSS to behave as they do with Tailwind:
+
+```css title="styles/streamdown.css"
+.markdown {
+  white-space: normal;
+}
+
+/* Line numbers, on the code blocks that show them */
+.markdown [data-line-numbers] code {
+  counter-reset: line;
+}
+
+.markdown [data-line-numbers] code > span::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 1.5rem;
+  margin-inline-end: 1rem;
+  text-align: end;
+  opacity: 0.5;
+  user-select: none;
+}
+
+/* The dark Shiki theme */
+@media (prefers-color-scheme: dark) {
+  .markdown [data-streamdown="code-block-body"] :is(pre, span) {
+    color: var(--shiki-dark) !important;
+    background-color: var(--shiki-dark-bg) !important;
+  }
+}
+
+/* The caret, while streaming with the caret prop */
+.markdown > :last-child:not([data-sd-caret-hidden])::after {
+  content: var(--streamdown-caret);
+}
+
+/* Fullscreen views and the link safety dialog */
+[data-streamdown="table-fullscreen"],
+[data-streamdown="mermaid-fullscreen"],
+[data-streamdown="link-safety-modal"] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  overflow: auto;
+  background: Canvas;
+}
+
+[data-streamdown="link-safety-modal"] {
+  display: grid;
+  place-items: center;
+}
+
+/* The footnotes heading, which remark marks with sr-only */
+.markdown .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+```
+
+Keep importing `streamdown/styles.css` for [animations](/docs/animation): it does not use Tailwind.
+
 ## Best Practices
 
 When customizing Streamdown styles, consider these best practices:

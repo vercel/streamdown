@@ -31,6 +31,8 @@ npm install @streamdown/code @streamdown/mermaid @streamdown/math @streamdown/cj
 
 **This is the most commonly missed step.** Streamdown uses Tailwind for styling and the dist files must be scanned.
 
+If the app does not use Tailwind, skip this step and pass `unstyled` instead: Streamdown then renders no Tailwind classes, and the app styles the `data-streamdown` selectors with its own CSS.
+
 **Tailwind v4** — add to `globals.css`:
 ```css
 @source "../node_modules/streamdown/dist/*.js";

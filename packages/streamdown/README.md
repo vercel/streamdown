@@ -36,6 +36,8 @@ Then, update your Tailwind `globals.css` to include the following so that Tailwi
 
 The path must be relative from your CSS file to the `node_modules` folder containing `streamdown`. In a standard Next.js project where `globals.css` lives in `app/`, the default path above should work.
 
+Not using Tailwind CSS? Pass `unstyled` to render without Streamdown's Tailwind classes and style it with your own CSS. See [Without Tailwind CSS](https://streamdown.ai/docs/styling#without-tailwind-css).
+
 If you install optional Streamdown plugins, add their matching `@source` lines from the relevant plugin docs (`/docs/plugins/code`, `/docs/plugins/cjk`, `/docs/plugins/math`, `/docs/plugins/mermaid`). Only include plugin `@source` entries for packages that are actually installed.
 
 Example:
@@ -163,9 +165,10 @@ Streamdown ships built-in renderers for common markdown tags. For tags that are
 `fallbackComponent`. Useful for `allowedTags` custom elements and uncovered HTML
 tags like `<span>`, `<em>`, `<div>`, or `<br>`.
 
-This is **not** a full unstyled mode: built-in entries (and any explicit
-`components` overrides) still take precedence. To restyle tags that already have
-defaults (e.g. `h1`, `p`, `code`), pass them in `components`.
+Built-in entries (and any explicit `components` overrides) still take
+precedence. To restyle tags that already have defaults (e.g. `h1`, `p`, `code`),
+pass them in `components`, or pass `unstyled` to render them without
+Streamdown's Tailwind classes.
 
 ```tsx
 import { createElement } from "react";

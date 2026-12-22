@@ -26,7 +26,7 @@ export const Table = ({
   ...props
 }: TableProps) => {
   const cn = useCn();
-  const { isAnimating } = useContext(StreamdownContext);
+  const { isAnimating, unstyled } = useContext(StreamdownContext);
   const maxHeightStyle = resolveMaxHeight(maxHeight);
   const scrollRef = usePinnedScroll(
     isAnimating,
@@ -66,7 +66,15 @@ export const Table = ({
           "border-collapse overflow-x-auto overflow-y-auto rounded-md border border-border bg-background"
         )}
         ref={scrollRef}
-        style={maxHeightStyle ? { maxHeight: maxHeightStyle } : undefined}
+        style={
+          maxHeightStyle
+            ? // Unstyled has no class for the scrollbar the cap needs.
+              {
+                maxHeight: maxHeightStyle,
+                overflow: unstyled ? "auto" : undefined,
+              }
+            : undefined
+        }
       >
         <table
           className={cn("w-full divide-y divide-border", className)}

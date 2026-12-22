@@ -339,10 +339,10 @@ export const Mermaid = ({
       >
         <div
           aria-label={t.mermaidAriaLabel}
-          className={cn(
+          className={cn([
             "flex justify-center",
-            fullscreen ? "size-full items-center" : null
-          )}
+            fullscreen ? "size-full items-center" : null,
+          ])}
           // biome-ignore lint/security/noDangerouslySetInnerHtml: "Required for Mermaid"
           dangerouslySetInnerHTML={svgHtml}
           role="img"
