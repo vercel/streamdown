@@ -317,7 +317,7 @@ export const Mermaid = ({
   return (
     <div
       className={cn(
-        fullscreen ? "size-full" : "w-full",
+        fullscreen ? "flex size-full flex-col" : "w-full",
         className
       )}
       data-streamdown="mermaid"
@@ -336,7 +336,7 @@ export const Mermaid = ({
             retry={retry}
           />
         ) : (
-          <div className={cn("mb-2 rounded-md bg-red-50 p-2")}>
+          <div className={cn("mb-2 shrink-0 rounded-md bg-red-50 p-2")}>
             <p className={cn("font-mono text-red-700 text-xs")}>
               Mermaid Error: {error}
             </p>
@@ -352,12 +352,14 @@ export const Mermaid = ({
           </div>
         ))}
       <PanZoom
-        className={cn(
+        className={
+          // In fullscreen the wrapper is a flex column, so PanZoom takes the
+          // height left below an inline error. The overrides come after
+          // className so its size-full doesn't win over them.
           fullscreen
-            ? "size-full overflow-hidden"
-            : "max-h-[min(70vh,40rem)] overflow-hidden",
-          className
-        )}
+            ? cn(className, "h-auto min-h-0 w-full flex-1 overflow-hidden")
+            : cn("max-h-[min(70vh,40rem)] overflow-hidden", className)
+        }
         contentSize={svgSize}
         fitKey={chart}
         fullscreen={fullscreen}
