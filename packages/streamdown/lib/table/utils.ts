@@ -70,6 +70,17 @@ function extractCellText(node: Node, cell: CellText): void {
     return;
   }
 
+  // KaTeX renders the same expression in MathML and HTML. Read its TeX once.
+  if (element.classList.contains("katex")) {
+    const tex = element.querySelector(
+      ':scope > .katex-mathml annotation[encoding="application/x-tex"]'
+    )?.textContent;
+    if (tex) {
+      cell.text += tex;
+      return;
+    }
+  }
+
   if (element.tagName === "IMG") {
     if (!element.getAttribute("src")) {
       return;

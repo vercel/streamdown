@@ -78,6 +78,38 @@ describe("Table Utils", () => {
       });
     });
 
+    it("exports each rendered KaTeX expression once as TeX", () => {
+      const { container } = render(
+        createElement(
+          Streamdown,
+          { plugins: { math: createMathPlugin() } },
+          "| Name | $$x^2$$ |\n| --- | --- |\n| Range | From $$\\frac{a}{b}$$ to $$x_1$$ |"
+        )
+      );
+      const table = container.querySelector("table") as HTMLTableElement;
+      expect(table.querySelectorAll(".katex")).toHaveLength(3);
+
+      const data = extractTableDataFromElement(table);
+      expect(tableDataToCSV(data)).toBe(
+        "Name,x^2\nRange,From \\frac{a}{b} to x_1"
+      );
+      expect(tableDataToTSV(data)).toBe(
+        "Name\tx^2\nRange\tFrom \\frac{a}{b} to x_1"
+      );
+      expect(tableDataToMarkdown(data)).toBe(
+        "| Name | x^2 |\n| --- | --- |\n| Range | From \\\\frac{a}{b} to x\\_1 |"
+      );
+    });
+
+    it("keeps cell text when a KaTeX wrapper has no TeX annotation", () => {
+      tableElement.innerHTML =
+        '<tbody><tr><td><span class="katex">plain <em>text</em></span></td></tr></tbody>';
+
+      expect(extractTableDataFromElement(tableElement).rows).toEqual([
+        ["plain text"],
+      ]);
+    });
+
     it("should handle empty cells", () => {
       tableElement.innerHTML = `
         <thead>
