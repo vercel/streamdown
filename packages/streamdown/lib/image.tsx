@@ -79,6 +79,10 @@ export const ImageComponent = ({
 
     try {
       const response = await fetch(src);
+      if (!response.ok) {
+        // The body is an error page (e.g. an expired link), not the image
+        throw new Error(`Image request failed with status ${response.status}`);
+      }
       const blob = await response.blob();
 
       // Extract filename from URL or use alt text with proper extension
@@ -117,7 +121,7 @@ export const ImageComponent = ({
 
       save(filename, blob, blob.type);
     } catch {
-      // CORS fallback: open image in new tab for manual save
+      // CORS or HTTP error fallback: open image in new tab for manual save
       window.open(src, "_blank");
     }
   };
