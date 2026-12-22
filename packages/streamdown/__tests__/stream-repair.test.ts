@@ -336,4 +336,16 @@ describe("incremental footnote and link-definition checks", () => {
     expect(lastResumedFrom).toBeGreaterThan(sections.length - 400);
     expect(parseMarkdownIntoBlocks(sections).length).toBeGreaterThan(100);
   });
+
+  it("stays linear on adversarial backtick runs and avoids stack overflow on deep nesting", () => {
+    const manyRuns = `[^a] ${Array.from({ length: 600 }, (_, k) => `${"`".repeat(k + 1)} `).join("")}`;
+    const start = performance.now();
+    const res = scanFootnotes(manyRuns);
+    expect(res.hasReference).toBe(true);
+    expect(res.hasDefinition).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
+
+    const deepQuotes = `${"> ".repeat(1500)}[^1]`;
+    expect(scanFootnotes(deepQuotes).hasReference).toBe(true);
+  });
 });

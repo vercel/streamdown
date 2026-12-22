@@ -58,22 +58,50 @@ const scanProseForFootnotes = (
   flags.def ||= footnoteDefinitionPattern.test(slice);
 };
 
-const findClosingTicks = (text: string, from: number, len: number): number => {
-  for (let i = from; i < text.length; ) {
+// Pre-index maximal backtick runs in one O(n) pass so inline code span
+// matching stays strictly linear even on adversarial backtick inputs.
+const indexBacktickRuns = (
+  text: string,
+  firstTick: number
+): Map<number, number[]> => {
+  const runs = new Map<number, number[]>();
+  for (let i = firstTick; i < text.length; ) {
     const t = text.indexOf("`", i);
     if (t === -1) {
-      return -1;
+      break;
     }
     let j = t + 1;
     while (j < text.length && text.charCodeAt(j) === 96) {
       j += 1;
     }
-    if (j - t === len) {
-      return j;
+    const len = j - t;
+    const list = runs.get(len);
+    if (list) {
+      list.push(t);
+    } else {
+      runs.set(len, [t]);
     }
     i = j;
   }
-  return -1;
+  return runs;
+};
+
+const findNextRun = (
+  runs: Map<number, number[]>,
+  cursors: Map<number, number>,
+  len: number,
+  minStart: number
+): number => {
+  const list = runs.get(len);
+  if (!list) {
+    return -1;
+  }
+  let idx = cursors.get(len) ?? 0;
+  while (idx < list.length && list[idx] < minStart) {
+    idx += 1;
+  }
+  cursors.set(len, idx);
+  return idx < list.length ? list[idx] : -1;
 };
 
 // Scans a non-code block's raw text for footnotes outside CommonMark inline
@@ -85,11 +113,13 @@ const scanInlineForFootnotes = (
   if ((flags.ref && flags.def) || !text.includes("[^")) {
     return;
   }
-  if (!text.includes("`")) {
+  const firstTick = text.indexOf("`");
+  if (firstTick === -1) {
     scanProseForFootnotes(text, 0, text.length, flags);
     return;
   }
-  const failed = new Set<number>();
+  const runs = indexBacktickRuns(text, firstTick);
+  const cursors = new Map<number, number>();
   let proseStart = 0;
   for (let i = 0; i < text.length; ) {
     const ch = text.charCodeAt(i);
@@ -106,38 +136,51 @@ const scanInlineForFootnotes = (
       j += 1;
     }
     const len = j - i;
-    const closerEnd = failed.has(len) ? -1 : findClosingTicks(text, j, len);
-    if (closerEnd !== -1) {
+    const closerStart = findNextRun(runs, cursors, len, j);
+    if (closerStart !== -1) {
       scanProseForFootnotes(text, proseStart, i, flags);
-      i = closerEnd;
-      proseStart = closerEnd;
+      i = closerStart + len;
+      proseStart = i;
     } else {
-      failed.add(len);
       i = j;
     }
   }
   scanProseForFootnotes(text, proseStart, text.length, flags);
 };
 
+const visitFootnoteToken = (
+  token: Token,
+  stack: Token[][],
+  flags: { def: boolean; ref: boolean }
+): void => {
+  if (token.type === "code" || token.type === "space") {
+    return;
+  }
+  if (token.type === "blockquote" && token.tokens) {
+    stack.push(token.tokens);
+  } else if (token.type === "list") {
+    for (const item of token.items) {
+      stack.push(item.tokens);
+    }
+  } else {
+    scanInlineForFootnotes(token.raw, flags);
+  }
+};
+
+// Iterative walk over block tokens so deeply nested blockquotes or lists
+// cannot overflow the call stack.
 const scanTokensForFootnotes = (
   tokens: Token[],
   flags: { def: boolean; ref: boolean }
 ): void => {
-  for (const token of tokens) {
-    if (flags.ref && flags.def) {
-      return;
-    }
-    if (token.type === "code" || token.type === "space") {
-      continue;
-    }
-    if (token.type === "blockquote" && token.tokens) {
-      scanTokensForFootnotes(token.tokens, flags);
-    } else if (token.type === "list") {
-      for (const item of token.items) {
-        scanTokensForFootnotes(item.tokens, flags);
+  const stack: Token[][] = [tokens];
+  while (stack.length > 0 && !(flags.ref && flags.def)) {
+    const batch = stack.pop() as Token[];
+    for (const token of batch) {
+      if (flags.ref && flags.def) {
+        return;
       }
-    } else {
-      scanInlineForFootnotes(token.raw, flags);
+      visitFootnoteToken(token, stack, flags);
     }
   }
 };
@@ -187,13 +230,18 @@ const checkNoFootnoteBracket = (input: string): number => {
     return -1;
   }
   const nl = input.lastIndexOf("\n");
-  const offset = nl > 0 ? nl + 1 : 0;
+  let offset = 0;
+  if (nl > 0) {
+    offset = nl + 1;
+  } else if (input.length > 64) {
+    offset = input.length - 64;
+  }
   let prefix = "";
   if (offset > 0) {
     prefix =
       resumed && prev !== null && offset === prev.offset
         ? prev.prefix
-        : input.slice(0, offset);
+        : copyString(input.slice(0, offset));
   }
   noBracketMemo = { input, offset, prefix };
   return from;
@@ -276,7 +324,7 @@ export const scanFootnotes = (
     prefix =
       resumed && prev !== null && nextOffset === prev.offset
         ? prev.prefix
-        : input.slice(0, nextOffset);
+        : copyString(input.slice(0, nextOffset));
   }
   footnoteMemo = {
     def: final.def,
