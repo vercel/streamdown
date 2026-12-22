@@ -90,6 +90,10 @@ describe("Table Utils", () => {
       expect(table.querySelectorAll(".katex")).toHaveLength(3);
 
       const data = extractTableDataFromElement(table);
+      expect(data).toEqual({
+        headers: ["Name", "x^2"],
+        rows: [["Range", "From \\frac{a}{b} to x_1"]],
+      });
       expect(tableDataToCSV(data)).toBe(
         "Name,x^2\nRange,From \\frac{a}{b} to x_1"
       );
@@ -97,8 +101,221 @@ describe("Table Utils", () => {
         "Name\tx^2\nRange\tFrom \\frac{a}{b} to x_1"
       );
       expect(tableDataToMarkdown(data)).toBe(
-        "| Name | x^2 |\n| --- | --- |\n| Range | From \\\\frac{a}{b} to x\\_1 |"
+        "| Name | $$x^2$$ |\n| --- | --- |\n| Range | From $$\\frac{a}{b}$$ to $$x_1$$ |"
       );
+    });
+
+    describe("KaTeX Markdown export", () => {
+      const renderStreamdown = (
+        markdown: string,
+        singleDollarTextMath = false
+      ): HTMLElement =>
+        render(
+          createElement(
+            Streamdown,
+            {
+              mode: "static",
+              plugins: { math: createMathPlugin({ singleDollarTextMath }) },
+            },
+            markdown
+          )
+        ).container;
+
+      const getTable = (container: HTMLElement): HTMLTableElement =>
+        container.querySelector("table") as HTMLTableElement;
+
+      const getAnnotations = (element: Element): (string | null)[] =>
+        Array.from(
+          element.querySelectorAll('annotation[encoding="application/x-tex"]'),
+          (annotation) => annotation.textContent
+        );
+
+      // A KaTeX wrapper as rendered, with the given TeX annotation
+      const createKatex = (tex: string): HTMLElement => {
+        const katex = document.createElement("span");
+        katex.className = "katex";
+        const mathml = document.createElement("span");
+        mathml.className = "katex-mathml";
+        const annotation = document.createElement("annotation");
+        annotation.setAttribute("encoding", "application/x-tex");
+        annotation.textContent = tex;
+        mathml.append(annotation);
+        const html = document.createElement("span");
+        html.className = "katex-html";
+        html.textContent = "rendered";
+        katex.append(mathml, html);
+        return katex;
+      };
+
+      const createTable = (cells: Node[][]): HTMLTableElement => {
+        const table = document.createElement("table");
+        const body = table.createTBody();
+        const row = body.insertRow();
+        for (const nodes of cells) {
+          row.insertCell().append(...nodes);
+        }
+        return table;
+      };
+
+      it.each([
+        false,
+        true,
+      ])("round-trips rendered math through Streamdown with singleDollarTextMath=%s", (singleDollarTextMath) => {
+        const source = [
+          "| Name | $$x^2$$ |",
+          "| --- | --- |",
+          "| Range | From $$\\frac{a}{b}$$ to $$x_1$$ |",
+          "| Price | \\$$$ x + \\$ $$\\$ |",
+          "| Text | $$$\\text{\\$$x$}$$$ and $$\\text{$y$}$$ |",
+        ].join("\n");
+        const table = getTable(renderStreamdown(source, singleDollarTextMath));
+        expect(table.querySelectorAll(".katex")).toHaveLength(6);
+
+        const data = extractTableDataFromElement(table);
+        expect(data).toEqual({
+          headers: ["Name", "x^2"],
+          rows: [
+            ["Range", "From \\frac{a}{b} to x_1"],
+            ["Price", "$x + \\$$"],
+            ["Text", "\\text{\\$$x$} and \\text{$y$}"],
+          ],
+        });
+        expect(tableDataToCSV(data)).toBe(
+          [
+            "Name,x^2",
+            "Range,From \\frac{a}{b} to x_1",
+            "Price,$x + \\$$",
+            "Text,\\text{\\$$x$} and \\text{$y$}",
+          ].join("\n")
+        );
+
+        const markdown = tableDataToMarkdown(data);
+        expect(markdown).toBe(
+          [
+            "| Name | $$x^2$$ |",
+            "| --- | --- |",
+            "| Range | From $$\\frac{a}{b}$$ to $$x_1$$ |",
+            "| Price | \\$$$ x + \\$ $$\\$ |",
+            "| Text | $$$\\text{\\$$x$}$$$ and $$\\text{$y$}$$ |",
+          ].join("\n")
+        );
+
+        const restored = getTable(
+          renderStreamdown(markdown, singleDollarTextMath)
+        );
+        expect(getAnnotations(restored)).toEqual(getAnnotations(table));
+        expect(extractTableDataFromElement(restored)).toEqual(data);
+      });
+
+      it.each([
+        false,
+        true,
+      ])("writes pipes in math so they survive the table with singleDollarTextMath=%s", (singleDollarTextMath) => {
+        // A table cannot hold these, so render them outside of one
+        const paragraph = renderStreamdown(
+          "$$|x|$$ and $$\\|y\\|$$ and $$\\left|z\\right|$$",
+          singleDollarTextMath
+        ).querySelector("p") as HTMLParagraphElement;
+        const table = createTable([[...paragraph.childNodes]]);
+
+        const data = extractTableDataFromElement(table);
+        expect(data.rows).toEqual([["|x| and \\|y\\| and \\left|z\\right|"]]);
+        expect(tableDataToCSV(data)).toBe(
+          "|x| and \\|y\\| and \\left|z\\right|"
+        );
+
+        const markdown = tableDataToMarkdown(data);
+        expect(markdown).toBe(
+          "|  |\n| --- |\n| $$\\vert x\\vert$$ and $$\\Vert y\\Vert$$ and $$\\left\\vert z\\right\\vert$$ |"
+        );
+
+        const restored = getTable(
+          renderStreamdown(markdown, singleDollarTextMath)
+        );
+        expect(restored.querySelectorAll("td")).toHaveLength(1);
+        expect(
+          Array.from(
+            restored.querySelectorAll(".katex-html"),
+            (html) => html.textContent
+          )
+        ).toEqual(
+          Array.from(
+            table.querySelectorAll(".katex-html"),
+            (html) => html.textContent
+          )
+        );
+      });
+
+      it.each([
+        ["$x", "$$ $x $$"],
+        ["x$", "$$ x$ $$"],
+        ["a $$ b", "$$$a $$ b$$$"],
+        ["a $$ $$$ b", "$$$$a $$ $$$ b$$$$"],
+        ["a\nb\r\nc", "$$a b c$$"],
+        ["  x  ", "$$x$$"],
+        ["|a|1", "$$\\vert a\\vert1$$"],
+        ["\\\\|x", "$$\\\\\\vert x$$"],
+        ["\\\\\\|x", "$$\\\\\\Vert x$$"],
+      ])("writes the TeX %j as %j", (tex, expected) => {
+        const table = createTable([[createKatex(tex)]]);
+        const data = extractTableDataFromElement(table);
+        expect(data.rows).toEqual([[tex.trim()]]);
+
+        const markdown = tableDataToMarkdown(data);
+        expect(markdown).toBe(`|  |\n| --- |\n| ${expected} |`);
+
+        // Math is parsed back with exactly this TeX (KaTeX may still reject it)
+        const restored = getTable(renderStreamdown(markdown));
+        expect(restored.querySelectorAll("td")).toHaveLength(1);
+        expect(restored.querySelector(".katex, .katex-error")).not.toBeNull();
+        const body = expected.replace(/^\$+ ?| ?\$+$/g, "");
+        const restoredTex =
+          getAnnotations(restored)[0] ??
+          restored.querySelector(".katex-error")?.textContent;
+        expect(restoredTex).toBe(body);
+      });
+
+      it("keeps math inside a link", () => {
+        const link = document.createElement("a");
+        link.setAttribute("href", "https://example.com/docs");
+        link.append("Energy ", createKatex("E = mc^2"));
+        const table = createTable([[link]]);
+
+        const data = extractTableDataFromElement(table);
+        expect(data.rows).toEqual([
+          ["[Energy $$E = mc^2$$](https://example.com/docs)"],
+        ]);
+        const markdown = tableDataToMarkdown(data);
+        expect(markdown).toBe(
+          "|  |\n| --- |\n| [Energy $$E = mc^2$$](https://example.com/docs) |"
+        );
+
+        const restored = getTable(renderStreamdown(markdown));
+        expect(getAnnotations(restored)).toEqual(["E = mc^2"]);
+        expect(extractTableDataFromElement(restored).rows).toEqual(data.rows);
+      });
+
+      it("falls back to the rendered text when the annotation is blank", () => {
+        const table = createTable([[createKatex("  ")]]);
+
+        const data = extractTableDataFromElement(table);
+        expect(data.rows).toEqual([["rendered"]]);
+        expect(tableDataToMarkdown(data)).toBe("|  |\n| --- |\n| rendered |");
+      });
+
+      it("escapes literal math text next to a formula", () => {
+        const table = createTable([
+          ["Cost $5 ", createKatex("x"), " and $$y$$"].map((part) =>
+            typeof part === "string" ? document.createTextNode(part) : part
+          ),
+        ]);
+
+        const data = extractTableDataFromElement(table);
+        expect(data.rows).toEqual([["Cost $5 x and $$y$$"]]);
+        expect(tableDataToMarkdown(data)).toBe(
+          "|  |\n| --- |\n| Cost \\$5 $$x$$ and \\$\\$y\\$\\$ |"
+        );
+      });
     });
 
     it("keeps cell text when a KaTeX wrapper has no TeX annotation", () => {

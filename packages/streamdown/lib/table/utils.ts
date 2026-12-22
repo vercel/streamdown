@@ -28,24 +28,67 @@ const encodeImageSrc = (src: string): string =>
 const imageToMarkdown = (img: Element): string =>
   `![${escapeImageAlt(img.getAttribute("alt") ?? "")}](${encodeImageSrc(img.getAttribute("src") ?? "")})`;
 
-// Where a real <img> or <a href> was serialised within a cell's text.
-interface CellImage {
+const lineEndingPattern = /\r\n|[\r\n]/g;
+const texPipePattern = /(\\*)\|([a-zA-Z]?)/g;
+const dollarRunPattern = /\$+/g;
+
+// GFM ends a table cell at an unescaped |, and an escaped \| stays escaped
+// inside math, so pipes are written as the equivalent \vert and \Vert. A
+// following letter is kept apart so it does not extend the command name.
+const escapeTexPipes = (tex: string): string =>
+  tex.replace(texPipePattern, (_, slashes: string, letter: string) => {
+    const command =
+      slashes.length % 2 === 1
+        ? `${slashes.slice(1)}\\Vert`
+        : `${slashes}\\vert`;
+    return letter ? `${command} ${letter}` : command;
+  });
+
+// Serialises TeX as inline math. Math closes on a $ sequence exactly as long
+// as the one that opened it, so the fence is the shortest (at least $$, which
+// works with or without singleDollarTextMath) that does not occur in the TeX.
+// One space on each side is stripped again when both are present, so the TeX
+// is padded when it would otherwise touch the fence with a $ or a space.
+const mathToMarkdown = (tex: string): string => {
+  // Line breaks would end the table row
+  const body = escapeTexPipes(tex.replace(lineEndingPattern, " "));
+  const runs = new Set(body.match(dollarRunPattern)?.map((run) => run.length));
+  let size = 2;
+  while (runs.has(size)) {
+    size += 1;
+  }
+  const fence = "$".repeat(size);
+  const padding =
+    body.startsWith("$") ||
+    body.endsWith("$") ||
+    (body.startsWith(" ") && body.endsWith(" "))
+      ? " "
+      : "";
+  return `${fence}${padding}${body}${padding}${fence}`;
+};
+
+// Where a real <img>, <a href> or rendered KaTeX expression was serialised
+// within a cell's text. The text holds `source`, and a Markdown export writes
+// `markdown` in its place: the same string for images and links, while a
+// formula is plain TeX in the text and delimited math in Markdown.
+interface CellToken {
   markdown: string;
+  source: string;
   start: number;
 }
 
-// Remembers where the `![alt](src)` and `[text](href)` strings in a TableData came from real
-// <img> and <a href> elements (as opposed to literal text), so tableDataToMarkdown can keep
-// them unescaped without changing the shape of TableData.
-interface TableImages {
-  headers: CellImage[][];
-  rows: CellImage[][][];
+// Remembers which strings in a TableData came from real <img>, <a href> and
+// KaTeX elements (as opposed to literal text), so tableDataToMarkdown can write
+// them as Markdown without changing the shape of TableData.
+interface TableTokens {
+  headers: CellToken[][];
+  rows: CellToken[][][];
 }
-const tableImages = new WeakMap<TableData, TableImages>();
+const tableTokens = new WeakMap<TableData, TableTokens>();
 
 interface CellText {
-  images: CellImage[];
   text: string;
+  tokens: CellToken[];
 }
 
 function extractCellText(node: Node, cell: CellText): void {
@@ -72,10 +115,17 @@ function extractCellText(node: Node, cell: CellText): void {
 
   // KaTeX renders the same expression in MathML and HTML. Read its TeX once.
   if (element.classList.contains("katex")) {
-    const tex = element.querySelector(
-      ':scope > .katex-mathml annotation[encoding="application/x-tex"]'
-    )?.textContent;
+    const tex = element
+      .querySelector(
+        ':scope > .katex-mathml annotation[encoding="application/x-tex"]'
+      )
+      ?.textContent?.trim();
     if (tex) {
+      cell.tokens.push({
+        start: cell.text.length,
+        source: tex,
+        markdown: mathToMarkdown(tex),
+      });
       cell.text += tex;
       return;
     }
@@ -86,7 +136,7 @@ function extractCellText(node: Node, cell: CellText): void {
       return;
     }
     const markdown = imageToMarkdown(element);
-    cell.images.push({ start: cell.text.length, markdown });
+    cell.tokens.push({ start: cell.text.length, source: markdown, markdown });
     cell.text += markdown;
     return;
   }
@@ -97,7 +147,7 @@ function extractCellText(node: Node, cell: CellText): void {
   ) {
     const markdown = linkToMarkdown(element);
     if (markdown !== undefined) {
-      cell.images.push({ start: cell.text.length, markdown });
+      cell.tokens.push({ start: cell.text.length, source: markdown, markdown });
       cell.text += markdown;
       return;
     }
@@ -165,9 +215,9 @@ const isAutolink = (text: string, href: string): boolean => {
 // Serialises a link as `[text](href)`, so an export keeps the address and not
 // only the text. With link safety on, a link renders as a button that carries
 // its address in data-href. The text is escaped like any cell text, except for
-// images inside it, which stay Markdown. A link whose text is its own address
-// (an autolink) already keeps it, and a link that is still streaming in has no
-// real address yet, so both are left as plain text.
+// images and formulas inside it, which stay Markdown. A link whose text is its
+// own address (an autolink) already keeps it, and a link that is still
+// streaming in has no real address yet, so both are left as plain text.
 function linkToMarkdown(link: Element): string | undefined {
   const href =
     link.tagName === "A"
@@ -176,33 +226,28 @@ function linkToMarkdown(link: Element): string | undefined {
   if (!href || href === "streamdown:incomplete-link") {
     return;
   }
-  const inner: CellText = { text: "", images: [] };
+  const inner: CellText = { text: "", tokens: [] };
   for (const child of link.childNodes) {
     extractCellText(child, inner);
   }
-  if (inner.images.length === 0 && isAutolink(inner.text, href)) {
+  if (inner.tokens.length === 0 && isAutolink(inner.text, href)) {
     return;
   }
-  // Newlines become spaces (same length, so image offsets still hold), as a
-  // <br> would break the link apart.
-  const text = inner.text.replace(/\r\n|[\r\n]/g, (match) =>
-    " ".repeat(match.length)
-  );
-  return `[${escapeCellKeepingImages(text, inner.images)}](${encodeImageSrc(href)})`;
+  return `[${escapeCellKeepingTokens(inner.text, inner.tokens, escapeLinkText)}](${encodeImageSrc(href)})`;
 }
 
-// Extracts a cell's trimmed text and the offsets of its images in that text.
+// Extracts a cell's trimmed text and the offsets of its tokens in that text.
 const extractCell = (element: Element): CellText => {
-  const cell: CellText = { text: "", images: [] };
+  const cell: CellText = { text: "", tokens: [] };
   extractCellText(element, cell);
   const text = cell.text.trim();
-  // Images never start or end with whitespace, so trimming only shifts them
+  // Tokens never start or end with whitespace, so trimming only shifts them
   const offset = cell.text.length - cell.text.trimStart().length;
   return {
     text,
-    images: cell.images.map(({ start, markdown }) => ({
-      start: start - offset,
-      markdown,
+    tokens: cell.tokens.map((token) => ({
+      ...token,
+      start: token.start - offset,
     })),
   };
 };
@@ -212,35 +257,35 @@ export const extractTableDataFromElement = (
 ): TableData => {
   const headers: string[] = [];
   const rows: string[][] = [];
-  const imageMap: TableImages = { headers: [], rows: [] };
+  const tokenMap: TableTokens = { headers: [], rows: [] };
 
   // Only the current table defines the exported rows and columns. Nested
   // table content is already collected by extractCell.
   const headerCells = tableElement.querySelectorAll(":scope > thead > tr > th");
   for (const cell of headerCells) {
-    const { text, images } = extractCell(cell);
+    const { text, tokens } = extractCell(cell);
     headers.push(text);
-    imageMap.headers.push(images);
+    tokenMap.headers.push(tokens);
   }
 
   // Extract rows
   const bodyRows = tableElement.querySelectorAll(":scope > tbody > tr");
   for (const row of bodyRows) {
     const rowData: string[] = [];
-    const rowImages: CellImage[][] = [];
+    const rowTokens: CellToken[][] = [];
     // Row headers (<th scope="row">) are content too, so keep them in order
     const cells = row.querySelectorAll(":scope > th, :scope > td");
     for (const cell of cells) {
-      const { text, images } = extractCell(cell);
+      const { text, tokens } = extractCell(cell);
       rowData.push(text);
-      rowImages.push(images);
+      rowTokens.push(tokens);
     }
     rows.push(rowData);
-    imageMap.rows.push(rowImages);
+    tokenMap.rows.push(rowTokens);
   }
 
   const data: TableData = { headers, rows };
-  tableImages.set(data, imageMap);
+  tableTokens.set(data, tokenMap);
   return data;
 };
 
@@ -445,22 +490,31 @@ export const escapeMarkdownTableCell = (cell: string): string => {
   return parts.join("");
 };
 
-// Escapes a cell while leaving the given real images and links (by position)
-// as Markdown. Text around them is escaped piece by piece, so no placeholder
-// is needed. A literal ! immediately before [text](href) is escaped so the
-// export is not parsed as an image; a genuine ![alt](src) is left intact.
-const escapeCellKeepingImages = (cell: string, images: CellImage[] = []) => {
-  if (images.length === 0) {
-    return escapeMarkdownTableCell(cell);
+// Newlines in link text become spaces, as a <br> would break the link apart.
+const escapeLinkText = (text: string): string =>
+  escapeMarkdownTableCell(text.replace(lineEndingPattern, " "));
+
+// Escapes a cell while writing the given real images, links and formulas (by
+// position) as Markdown. Text around them is escaped piece by piece, so no
+// placeholder is needed. A literal ! immediately before [text](href) is
+// escaped so the export is not parsed as an image; a genuine ![alt](src) is
+// left intact.
+const escapeCellKeepingTokens = (
+  cell: string,
+  tokens: CellToken[] = [],
+  escapeText: (text: string) => string = escapeMarkdownTableCell
+) => {
+  if (tokens.length === 0) {
+    return escapeText(cell);
   }
 
   let result = "";
   let position = 0;
-  for (const { start, markdown } of images) {
-    // Skip images whose position no longer matches (e.g. the cell was edited)
+  for (const { start, source, markdown } of tokens) {
+    // Skip tokens whose position no longer matches (e.g. the cell was edited)
     if (
       start < position ||
-      cell.slice(start, start + markdown.length) !== markdown
+      cell.slice(start, start + source.length) !== source
     ) {
       continue;
     }
@@ -470,20 +524,31 @@ const escapeCellKeepingImages = (cell: string, images: CellImage[] = []) => {
     if (escapeBang) {
       prefix = prefix.slice(0, -1);
     }
-    result +=
-      escapeMarkdownTableCell(prefix) + (escapeBang ? "\\!" : "") + markdown;
-    position = start + markdown.length;
+    result += escapeText(prefix) + (escapeBang ? "\\!" : "") + markdown;
+    position = start + source.length;
   }
-  return result + escapeMarkdownTableCell(cell.slice(position));
+  return result + escapeText(cell.slice(position));
 };
 
 // Bound synchronous serialization before allocating escaped cells or output rows.
 // Count padded body cells and synthetic header/separator cells too. The estimate allows five
-// code units per input code unit (the largest escape is & -> &amp;).
+// code units per input code unit (the largest escape is & -> &amp;), plus
+// whatever a formula's Markdown adds beyond that for its TeX.
 const maxMarkdownCells = 100_000;
 const maxMarkdownOutputSize = 5_000_000;
 
-const getMarkdownColumnCount = ({ headers, rows }: TableData): number => {
+const getTokenOverhead = (tokens: CellToken[] = []): number => {
+  let overhead = 0;
+  for (const { source, markdown } of tokens) {
+    overhead += Math.max(0, markdown.length - source.length * 5);
+  }
+  return overhead;
+};
+
+const getMarkdownColumnCount = (
+  { headers, rows }: TableData,
+  tokens?: TableTokens
+): number => {
   let cellCount = 0;
   // Four code units per row conservatively covers its edges and newline,
   // including empty rows, which would otherwise bypass a cell-only budget.
@@ -497,20 +562,20 @@ const getMarkdownColumnCount = ({ headers, rows }: TableData): number => {
       throw new RangeError("Table is too large to export as Markdown");
     }
   };
-  const countRow = (row: string[]) => {
+  const countRow = (row: string[], rowTokens?: CellToken[][]) => {
     cellCount += row.length;
     outputSize += row.length * 3;
     checkBudget();
-    for (const cell of row) {
-      outputSize += cell.length * 5;
+    for (const [i, cell] of row.entries()) {
+      outputSize += cell.length * 5 + getTokenOverhead(rowTokens?.[i]);
       checkBudget();
     }
   };
 
-  countRow(headers);
+  countRow(headers, tokens?.headers);
   let columnCount = headers.length;
-  for (const row of rows) {
-    countRow(row);
+  for (const [r, row] of rows.entries()) {
+    countRow(row, tokens?.rows[r]);
     if (headers.length === 0) {
       columnCount = Math.max(columnCount, row.length);
     }
@@ -532,11 +597,11 @@ const getMarkdownColumnCount = ({ headers, rows }: TableData): number => {
 
 export const tableDataToMarkdown = (data: TableData) => {
   const { headers, rows } = data;
-  const images = tableImages.get(data);
+  const tokens = tableTokens.get(data);
 
   // A GFM table needs a header row. When the source has none (e.g. a raw HTML
   // table with only a <tbody>), emit an empty one so no cell is lost.
-  const columnCount = getMarkdownColumnCount(data);
+  const columnCount = getMarkdownColumnCount(data, tokens);
 
   if (columnCount === 0) {
     return "";
@@ -551,7 +616,7 @@ export const tableDataToMarkdown = (data: TableData) => {
   for (let i = 0; i < columnCount; i += 1) {
     escapedHeaders[i] =
       i < headers.length
-        ? escapeCellKeepingImages(headers[i], images?.headers[i])
+        ? escapeCellKeepingTokens(headers[i], tokens?.headers[i])
         : "";
   }
   markdownRows[rowIndex] = `| ${escapedHeaders.join(" | ")} |`;
@@ -574,7 +639,7 @@ export const tableDataToMarkdown = (data: TableData) => {
       { length: Math.max(columnCount, row.length) },
       (_, i) =>
         i < row.length
-          ? escapeCellKeepingImages(row[i], images?.rows[r]?.[i])
+          ? escapeCellKeepingTokens(row[i], tokens?.rows[r]?.[i])
           : ""
     );
     markdownRows[rowIndex] = `| ${escapedRow.join(" | ")} |`;
