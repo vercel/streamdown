@@ -337,7 +337,7 @@ describe("incremental footnote and link-definition checks", () => {
     expect(parseMarkdownIntoBlocks(sections).length).toBeGreaterThan(100);
   });
 
-  it("stays linear on adversarial backtick runs and avoids stack overflow on deep nesting", () => {
+  it("stays linear on adversarial backtick runs, deep nesting, and single-newline streams", () => {
     const manyRuns = `[^a] ${Array.from({ length: 600 }, (_, k) => `${"`".repeat(k + 1)} `).join("")}`;
     const start = performance.now();
     const res = scanFootnotes(manyRuns);
@@ -345,7 +345,31 @@ describe("incremental footnote and link-definition checks", () => {
     expect(res.hasDefinition).toBe(false);
     expect(performance.now() - start).toBeLessThan(100);
 
-    const deepQuotes = `${"> ".repeat(1500)}[^1]`;
+    const deepQuotes = `${"> ".repeat(5000)}[^1]`;
     expect(scanFootnotes(deepQuotes).hasReference).toBe(true);
+
+    const deepLists = `${Array.from({ length: 2000 }, (_, i) => `${"  ".repeat(i)}- x`).join("\n")}\n[^1]`;
+    const listStart = performance.now();
+    expect(scanFootnotes(deepLists).hasReference).toBe(true);
+    expect(performance.now() - listStart).toBeLessThan(100);
+
+    const singleNlLines = [
+      "Use `[^1]` on line 1.",
+      ...Array.from(
+        { length: 400 },
+        (_, i) => `Line ${i} with plain text and no blank lines.`
+      ),
+    ].join("\n");
+    scanFootnotes("unrelated reset document\n");
+    const nlStart = performance.now();
+    let maxTail = 0;
+    for (let i = 50; i <= singleNlLines.length; i += 50) {
+      const chunkRes = scanFootnotes(singleNlLines.slice(0, i));
+      if (i > 200) {
+        maxTail = Math.max(maxTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxTail).toBeLessThan(150);
+    expect(performance.now() - nlStart).toBeLessThan(100);
   });
 });

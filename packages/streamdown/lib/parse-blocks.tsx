@@ -1,9 +1,5 @@
 import { Lexer, type Token } from "marked";
 
-// Footnote identifiers must be alphanumeric, underscore, or hyphen (e.g., [^1], [^note], [^my-note])
-// Previously used [^\]\s] which incorrectly matched regex character classes like [^\s...]
-const footnoteReferencePattern = /\[\^[\w-]{1,200}\](?!:)/;
-const footnoteDefinitionPattern = /\[\^[\w-]{1,200}\]:/;
 // Allow hyphens / colons so custom tags like <ai-thinking> are tracked across
 // blank-line interruptions (\w alone only matches [A-Za-z0-9_]).
 const openingTagPattern = /<([A-Za-z][\w:-]*)[\s>/]/;
@@ -25,53 +21,95 @@ const extendsMemo = (memo: ScanMemo | null, input: string): memo is ScanMemo =>
   input.length >= memo.input.length &&
   input.slice(0, memo.input.length) === memo.input;
 
+interface OpenFence {
+  char: number;
+  len: number;
+  listIndent: number;
+  quoteDepth: number;
+}
+
+interface FootnoteCheckpoint {
+  def: boolean;
+  fence: OpenFence | null;
+  inParagraph: boolean;
+  listIndent: number;
+  offset: number;
+  ref: boolean;
+}
+
 interface FootnoteMemo {
+  checkpoint: FootnoteCheckpoint;
   def: boolean;
   input: string;
-  offset: number;
   prefix: string;
   ref: boolean;
-  stableDef: boolean;
-  stableRef: boolean;
 }
+
+const emptyFootnoteCheckpoint: FootnoteCheckpoint = {
+  def: false,
+  fence: null,
+  inParagraph: false,
+  listIndent: 0,
+  offset: 0,
+  ref: false,
+};
 
 let footnoteMemo: FootnoteMemo | null = null;
 let noBracketMemo: { input: string; offset: number; prefix: string } | null =
   null;
 let linkDefinitionMemo: ScanMemo | null = null;
 
+// Footnote identifiers must be alphanumeric, underscore, or hyphen (1-200 chars).
+const isFootnoteLabelChar = (c: number): boolean =>
+  (c >= 48 && c <= 57) ||
+  (c >= 65 && c <= 90) ||
+  (c >= 97 && c <= 122) ||
+  c === 95 ||
+  c === 45;
+
 const scanProseForFootnotes = (
-  text: string,
+  seg: string,
   start: number,
   end: number,
   flags: { def: boolean; ref: boolean }
 ): void => {
-  if ((flags.ref && flags.def) || start >= end) {
-    return;
+  for (let i = start; i < end && !(flags.ref && flags.def); ) {
+    const hit = seg.indexOf("[^", i);
+    if (hit === -1 || hit >= end) {
+      return;
+    }
+    let j = hit + 2;
+    const limit = Math.min(end, j + 200);
+    while (j < limit && isFootnoteLabelChar(seg.charCodeAt(j))) {
+      j += 1;
+    }
+    if (j > hit + 2 && j < end && seg.charCodeAt(j) === 93) {
+      if (j + 1 < end && seg.charCodeAt(j + 1) === 58) {
+        flags.def = true;
+      } else {
+        flags.ref = true;
+      }
+      i = j + 1;
+    } else {
+      i = hit + 2;
+    }
   }
-  const hit = text.indexOf("[^", start);
-  if (hit === -1 || hit >= end) {
-    return;
-  }
-  const slice = text.slice(hit, end);
-  flags.ref ||= footnoteReferencePattern.test(slice);
-  flags.def ||= footnoteDefinitionPattern.test(slice);
 };
 
 // Pre-index maximal backtick runs in one O(n) pass so inline code span
 // matching stays strictly linear even on adversarial backtick inputs.
 const indexBacktickRuns = (
-  text: string,
+  seg: string,
   firstTick: number
 ): Map<number, number[]> => {
   const runs = new Map<number, number[]>();
-  for (let i = firstTick; i < text.length; ) {
-    const t = text.indexOf("`", i);
+  for (let i = firstTick; i < seg.length; ) {
+    const t = seg.indexOf("`", i);
     if (t === -1) {
       break;
     }
     let j = t + 1;
-    while (j < text.length && text.charCodeAt(j) === 96) {
+    while (j < seg.length && seg.charCodeAt(j) === 96) {
       j += 1;
     }
     const len = j - t;
@@ -104,26 +142,28 @@ const findNextRun = (
   return idx < list.length ? list[idx] : -1;
 };
 
-// Scans a non-code block's raw text for footnotes outside CommonMark inline
-// code spans.
+// Scans prose outside CommonMark inline code spans. Slicing to [start, end)
+// keeps every indexOf bounded to this segment so total work stays O(n).
+// Returns true when an unmatched backtick run remains open in this segment.
 const scanInlineForFootnotes = (
   text: string,
+  start: number,
+  end: number,
   flags: { def: boolean; ref: boolean }
-): void => {
-  if ((flags.ref && flags.def) || !text.includes("[^")) {
-    return;
-  }
-  const firstTick = text.indexOf("`");
+): boolean => {
+  const seg = text.slice(start, end);
+  const firstTick = seg.indexOf("`");
   if (firstTick === -1) {
-    scanProseForFootnotes(text, 0, text.length, flags);
-    return;
+    scanProseForFootnotes(seg, 0, seg.length, flags);
+    return false;
   }
-  const runs = indexBacktickRuns(text, firstTick);
+  const runs = indexBacktickRuns(seg, firstTick);
   const cursors = new Map<number, number>();
+  let unmatched = false;
   let proseStart = 0;
-  for (let i = 0; i < text.length; ) {
-    const ch = text.charCodeAt(i);
-    if (ch === 92 && i + 1 < text.length) {
+  for (let i = 0; i < seg.length; ) {
+    const ch = seg.charCodeAt(i);
+    if (ch === 92 && i + 1 < seg.length) {
       i += 2;
       continue;
     }
@@ -132,91 +172,437 @@ const scanInlineForFootnotes = (
       continue;
     }
     let j = i + 1;
-    while (j < text.length && text.charCodeAt(j) === 96) {
+    while (j < seg.length && seg.charCodeAt(j) === 96) {
       j += 1;
     }
     const len = j - i;
     const closerStart = findNextRun(runs, cursors, len, j);
     if (closerStart !== -1) {
-      scanProseForFootnotes(text, proseStart, i, flags);
+      scanProseForFootnotes(seg, proseStart, i, flags);
       i = closerStart + len;
       proseStart = i;
     } else {
+      unmatched = true;
       i = j;
     }
   }
-  scanProseForFootnotes(text, proseStart, text.length, flags);
+  scanProseForFootnotes(seg, proseStart, seg.length, flags);
+  return unmatched;
 };
 
-const visitFootnoteToken = (
-  token: Token,
-  stack: Token[][],
-  flags: { def: boolean; ref: boolean }
-): void => {
-  if (token.type === "code" || token.type === "space") {
-    return;
-  }
-  if (token.type === "blockquote" && token.tokens) {
-    stack.push(token.tokens);
-  } else if (token.type === "list") {
-    for (const item of token.items) {
-      stack.push(item.tokens);
-    }
-  } else {
-    scanInlineForFootnotes(token.raw, flags);
-  }
-};
-
-// Iterative walk over block tokens so deeply nested blockquotes or lists
-// cannot overflow the call stack.
-const scanTokensForFootnotes = (
-  tokens: Token[],
-  flags: { def: boolean; ref: boolean }
-): void => {
-  const stack: Token[][] = [tokens];
-  while (stack.length > 0 && !(flags.ref && flags.def)) {
-    const batch = stack.pop() as Token[];
-    for (const token of batch) {
-      if (flags.ref && flags.def) {
-        return;
-      }
-      visitFootnoteToken(token, stack, flags);
+const isSpacesOnly = (text: string, start: number, end: number): boolean => {
+  for (let i = start; i < end; i += 1) {
+    const ch = text.charCodeAt(i);
+    if (ch !== 32 && ch !== 9) {
+      return false;
     }
   }
+  return true;
 };
 
-// Finds the last token boundary in `tokens` that cannot change when text is
-// appended: a blank line followed by at least two non-space blocks.
-const findStableTokenBoundary = (
-  tail: string,
-  tokens: Token[]
-): { count: number; length: number } => {
-  let nonSpaceAfter = 0;
-  let lastCandidate = -1;
-  for (let i = tokens.length - 1; i >= 0; i -= 1) {
-    if (nonSpaceAfter >= 2 && tokens[i].raw.endsWith(blankLineEnding)) {
-      lastCandidate = i;
+const skipQuoteMarkers = (
+  text: string,
+  start: number,
+  end: number
+): { depth: number; pos: number } => {
+  let pos = start;
+  let depth = 0;
+  while (pos < end) {
+    let i = pos;
+    let spaces = 0;
+    while (i < end && text.charCodeAt(i) === 32 && spaces < 4) {
+      i += 1;
+      spaces += 1;
+    }
+    if (spaces > 3 || i >= end || text.charCodeAt(i) !== 62) {
       break;
     }
-    if (tokens[i].type !== "space") {
-      nonSpaceAfter += 1;
+    depth += 1;
+    pos = i + 1;
+    if (
+      pos < end &&
+      (text.charCodeAt(pos) === 32 || text.charCodeAt(pos) === 9)
+    ) {
+      pos += 1;
     }
   }
-  if (lastCandidate < 0) {
-    return { count: 0, length: 0 };
-  }
-  let length = 0;
-  for (let i = 0; i <= lastCandidate; i += 1) {
-    if (!tail.startsWith(tokens[i].raw, length)) {
-      return { count: 0, length: 0 };
-    }
-    length += tokens[i].raw.length;
-  }
-  return { count: lastCandidate + 1, length };
+  return { depth, pos };
 };
 
-// Fast path when the input contains no "[^" at all: remember the line-aligned
-// prefix already checked so streaming chunks only inspect the new tail.
+const measureIndent = (
+  text: string,
+  start: number,
+  end: number
+): { indent: number; pos: number } => {
+  let pos = start;
+  let indent = 0;
+  for (; pos < end; pos += 1) {
+    const ch = text.charCodeAt(pos);
+    if (ch === 32) {
+      indent += 1;
+    } else if (ch === 9) {
+      indent += 4 - (indent % 4);
+    } else {
+      break;
+    }
+  }
+  return { indent, pos };
+};
+
+const matchFenceRun = (
+  text: string,
+  pos: number,
+  end: number
+): { after: number; char: number; len: number } | null => {
+  const ch = text.charCodeAt(pos);
+  if (ch !== 96 && ch !== 126) {
+    return null;
+  }
+  let after = pos + 1;
+  while (after < end && text.charCodeAt(after) === ch) {
+    after += 1;
+  }
+  return after - pos >= 3 ? { after, char: ch, len: after - pos } : null;
+};
+
+const isBlockBreakLine = (
+  text: string,
+  pos: number,
+  end: number,
+  inParagraph: boolean
+): boolean => {
+  const ch = text.charCodeAt(pos);
+  if (ch === 61 && inParagraph) {
+    let i = pos + 1;
+    while (i < end && text.charCodeAt(i) === 61) {
+      i += 1;
+    }
+    return isSpacesOnly(text, i, end);
+  }
+  if (ch !== 45 && ch !== 42 && ch !== 95) {
+    return false;
+  }
+  let count = 0;
+  let sawSpace = false;
+  for (let i = pos; i < end; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === ch) {
+      if (sawSpace && inParagraph && ch === 45) {
+        sawSpace = true;
+      }
+      count += 1;
+    } else if (c === 32 || c === 9) {
+      sawSpace = true;
+    } else {
+      return false;
+    }
+  }
+  return count >= 3 || (inParagraph && ch === 45 && !sawSpace);
+};
+
+const isAtxHeadingLine = (text: string, pos: number, end: number): boolean => {
+  let i = pos;
+  while (i < end && text.charCodeAt(i) === 35 && i - pos < 7) {
+    i += 1;
+  }
+  if (i === pos || i - pos > 6) {
+    return false;
+  }
+  return i === end || text.charCodeAt(i) === 32 || text.charCodeAt(i) === 9;
+};
+
+const findOrderedMarkerEnd = (
+  text: string,
+  pos: number,
+  end: number,
+  inParagraph: boolean
+): number => {
+  let i = pos;
+  while (i < end && i - pos < 9) {
+    const c = text.charCodeAt(i);
+    if (c < 48 || c > 57) {
+      break;
+    }
+    i += 1;
+  }
+  if (i === pos || i >= end) {
+    return -1;
+  }
+  const delim = text.charCodeAt(i);
+  if (delim !== 46 && delim !== 41) {
+    return -1;
+  }
+  if (inParagraph && Number(text.slice(pos, i)) !== 1) {
+    return -1;
+  }
+  return i + 1;
+};
+
+const matchListMarkerLen = (
+  text: string,
+  pos: number,
+  end: number,
+  inParagraph: boolean
+): number => {
+  const ch = text.charCodeAt(pos);
+  const after =
+    ch === 45 || ch === 42 || ch === 43
+      ? pos + 1
+      : findOrderedMarkerEnd(text, pos, end, inParagraph);
+  if (after === -1) {
+    return 0;
+  }
+  if (after === end) {
+    return inParagraph ? 0 : after - pos;
+  }
+  const next = text.charCodeAt(after);
+  if (next !== 32 && next !== 9) {
+    return 0;
+  }
+  let content = after;
+  while (
+    content < end &&
+    (text.charCodeAt(content) === 32 || text.charCodeAt(content) === 9)
+  ) {
+    content += 1;
+  }
+  return inParagraph && content === end ? 0 : content - pos;
+};
+
+const stepFenceLine = (
+  input: string,
+  lineStart: number,
+  lineEnd: number,
+  s: FootnoteCheckpoint
+): boolean => {
+  const fence = s.fence as OpenFence;
+  const q = skipQuoteMarkers(input, lineStart, lineEnd);
+  const { indent, pos } = measureIndent(input, q.pos, lineEnd);
+  if (
+    q.depth < fence.quoteDepth ||
+    (pos < lineEnd && fence.listIndent > 0 && indent < fence.listIndent)
+  ) {
+    s.fence = null;
+    s.inParagraph = false;
+    s.listIndent = 0;
+    return false;
+  }
+  if (pos < lineEnd && indent - fence.listIndent <= 3) {
+    const run = matchFenceRun(input, pos, lineEnd);
+    if (
+      run &&
+      run.char === fence.char &&
+      run.len >= fence.len &&
+      isSpacesOnly(input, run.after, lineEnd)
+    ) {
+      s.fence = null;
+      s.inParagraph = false;
+    }
+  }
+  return true;
+};
+
+const openFenceOrHeading = (
+  input: string,
+  lineStart: number,
+  lineEnd: number,
+  pos: number,
+  quoteDepth: number,
+  endBlock: () => void,
+  s: FootnoteCheckpoint
+): boolean => {
+  const run = matchFenceRun(input, pos, lineEnd);
+  if (
+    run &&
+    (run.char === 126 || !input.slice(run.after, lineEnd).includes("`"))
+  ) {
+    endBlock();
+    s.fence = {
+      char: run.char,
+      len: run.len,
+      listIndent: s.listIndent,
+      quoteDepth,
+    };
+    return true;
+  }
+  if (isAtxHeadingLine(input, pos, lineEnd)) {
+    endBlock();
+    scanInlineForFootnotes(input, lineStart, lineEnd, s);
+    return true;
+  }
+  return false;
+};
+
+const stepBlockLine = (
+  input: string,
+  lineStart: number,
+  lineEnd: number,
+  s: FootnoteCheckpoint,
+  flush: () => void
+): boolean => {
+  const q = skipQuoteMarkers(input, lineStart, lineEnd);
+  const { indent, pos: contentStart } = measureIndent(input, q.pos, lineEnd);
+  const endBlock = (resetList = false): void => {
+    flush();
+    s.inParagraph = false;
+    if (resetList && indent < s.listIndent) {
+      s.listIndent = 0;
+    }
+  };
+  if (contentStart === lineEnd) {
+    endBlock();
+    return true;
+  }
+  if (!s.inParagraph && indent < s.listIndent) {
+    s.listIndent = 0;
+  }
+  const relIndent = Math.max(0, indent - s.listIndent);
+  if (!s.inParagraph && relIndent >= 4) {
+    return true;
+  }
+  if (relIndent > 3) {
+    return false;
+  }
+  if (isBlockBreakLine(input, contentStart, lineEnd, s.inParagraph)) {
+    endBlock(true);
+    return true;
+  }
+  let pos = contentStart;
+  const listLen = matchListMarkerLen(input, pos, lineEnd, s.inParagraph);
+  if (listLen > 0) {
+    endBlock();
+    s.listIndent = indent + listLen;
+    pos += listLen;
+    if (pos === lineEnd) {
+      return true;
+    }
+  }
+  return openFenceOrHeading(
+    input,
+    lineStart,
+    lineEnd,
+    pos,
+    q.depth,
+    () => endBlock(listLen === 0),
+    s
+  );
+};
+
+const findLineSpan = (input: string, start: number, hasCr: boolean) => {
+  const nl = input.indexOf("\n", start);
+  const cr = hasCr ? input.indexOf("\r", start) : -1;
+  if (cr !== -1 && (nl === -1 || cr < nl)) {
+    const crlf = cr + 1 < input.length && input.charCodeAt(cr + 1) === 10;
+    return {
+      committable: crlf || cr + 1 < input.length,
+      lineEnd: cr,
+      next: crlf ? cr + 2 : cr + 1,
+    };
+  }
+  return nl !== -1
+    ? { committable: true, lineEnd: nl, next: nl + 1 }
+    : { committable: false, lineEnd: input.length, next: input.length };
+};
+
+const midLineCheckpoint = (
+  input: string,
+  paraStart: number,
+  paraEnd: number,
+  s: FootnoteCheckpoint,
+  checkpoint: FootnoteCheckpoint
+): FootnoteCheckpoint => {
+  if (paraStart !== checkpoint.offset || paraEnd - paraStart <= 512) {
+    return checkpoint;
+  }
+  let cut = paraEnd - 205;
+  const open = input.lastIndexOf("[^", cut - 1);
+  if (open >= paraStart && cut - open < 205) {
+    cut = open;
+  }
+  while (
+    cut > paraStart &&
+    (input.charCodeAt(cut - 1) === 92 ||
+      input.charCodeAt(cut - 1) === 96 ||
+      input.charCodeAt(cut) === 96)
+  ) {
+    cut -= 1;
+  }
+  if (cut <= paraStart) {
+    return checkpoint;
+  }
+  const committed = { def: checkpoint.def, ref: checkpoint.ref };
+  return scanInlineForFootnotes(input, paraStart, cut, committed)
+    ? checkpoint
+    : { ...s, def: committed.def, offset: cut, ref: committed.ref };
+};
+
+const scanFootnoteLines = (
+  input: string,
+  start: FootnoteCheckpoint
+): { checkpoint: FootnoteCheckpoint; def: boolean; ref: boolean } => {
+  const hasCr = input.includes("\r");
+  const s: FootnoteCheckpoint = { ...start };
+  let checkpoint = start;
+  let paraStart = -1;
+  let paraEnd = -1;
+  const flush = (): void => {
+    if (paraStart !== -1) {
+      scanInlineForFootnotes(input, paraStart, paraEnd, s);
+      paraStart = -1;
+      paraEnd = -1;
+    }
+  };
+
+  for (let cursor = start.offset; cursor < input.length; ) {
+    const lineStart = cursor;
+    const { committable, lineEnd, next } = findLineSpan(
+      input,
+      lineStart,
+      hasCr
+    );
+    cursor = next;
+    const midLine =
+      lineStart === start.offset &&
+      lineStart > 0 &&
+      input.charCodeAt(lineStart - 1) !== 10 &&
+      input.charCodeAt(lineStart - 1) !== 13;
+    const blockDone =
+      !midLine &&
+      (s.fence !== null && stepFenceLine(input, lineStart, lineEnd, s)
+        ? true
+        : stepBlockLine(input, lineStart, lineEnd, s, flush));
+    if (blockDone) {
+      if (committable) {
+        checkpoint = { ...s, offset: next };
+      }
+      continue;
+    }
+    if (paraStart === -1) {
+      paraStart = lineStart;
+    }
+    paraEnd = lineEnd;
+    s.inParagraph = true;
+    if (committable) {
+      const tentative = { def: s.def, ref: s.ref };
+      if (!scanInlineForFootnotes(input, paraStart, paraEnd, tentative)) {
+        s.ref = tentative.ref;
+        s.def = tentative.def;
+        paraStart = -1;
+        paraEnd = -1;
+        checkpoint = { ...s, offset: next };
+      }
+    }
+  }
+
+  if (paraStart !== -1) {
+    checkpoint = midLineCheckpoint(input, paraStart, paraEnd, s, checkpoint);
+    scanInlineForFootnotes(input, paraStart, paraEnd, s);
+  }
+  return { checkpoint, def: s.def, ref: s.ref };
+};
+
+// Fast path when the input contains no "[^" at all: remember the prefix already
+// checked so streaming chunks only inspect the new tail (zero-copy slice).
 const checkNoFootnoteBracket = (input: string): number => {
   const prev = noBracketMemo;
   const resumed =
@@ -241,15 +627,15 @@ const checkNoFootnoteBracket = (input: string): number => {
     prefix =
       resumed && prev !== null && offset === prev.offset
         ? prev.prefix
-        : copyString(input.slice(0, offset));
+        : input.slice(0, offset);
   }
   noBracketMemo = { input, offset, prefix };
   return from;
 };
 
-// Incremental code-aware footnote scan. Reuses marked's block tokenizer to skip
-// fenced and indented code blocks and checkpoints at stable blank-line block
-// boundaries so streaming updates scan only the trailing blocks.
+// Incremental, non-recursive, regex-free code-aware footnote scan. Commits
+// checkpoints at completed lines (and mid-line on very long lines) so streaming
+// updates scan only the new tail with strict O(n) worst-case bounds.
 export const scanFootnotes = (
   markdown: string
 ): { hasDefinition: boolean; hasReference: boolean; resumedFrom: number } => {
@@ -268,14 +654,11 @@ export const scanFootnotes = (
       resumedFrom: markdown.length,
     };
   }
-  const input = markdown.includes("\r")
-    ? markdown.replace(lineEndingPattern, "\n")
-    : markdown;
   const resumed =
     prev !== null &&
-    prev.offset > 0 &&
-    input.length >= prev.offset &&
-    input.slice(0, prev.offset) === prev.prefix;
+    prev.checkpoint.offset > 0 &&
+    markdown.length >= prev.checkpoint.offset &&
+    markdown.slice(0, prev.checkpoint.offset) === prev.prefix;
   if (!resumed) {
     const noBracketFrom = checkNoFootnoteBracket(markdown);
     if (noBracketFrom !== -1) {
@@ -287,59 +670,33 @@ export const scanFootnotes = (
       };
     }
   }
-  const startOffset = resumed ? prev.offset : 0;
-  const stable = {
-    def: resumed ? prev.stableDef : false,
-    ref: resumed ? prev.stableRef : false,
-  };
-  if (stable.ref && stable.def) {
+  noBracketMemo = null;
+  const start = resumed ? prev.checkpoint : emptyFootnoteCheckpoint;
+  if (start.ref && start.def) {
     footnoteMemo = {
+      checkpoint: start,
       def: true,
       input: markdown,
-      offset: startOffset,
       prefix: prev?.prefix ?? "",
       ref: true,
-      stableDef: true,
-      stableRef: true,
     };
     return {
       hasDefinition: true,
       hasReference: true,
-      resumedFrom: startOffset,
+      resumedFrom: start.offset,
     };
   }
 
-  const tail = startOffset > 0 ? input.slice(startOffset) : input;
-  const tokens = new Lexer({ gfm: true }).blockTokens(tail);
-  const boundary = findStableTokenBoundary(tail, tokens);
-  if (boundary.count > 0) {
-    scanTokensForFootnotes(tokens.slice(0, boundary.count), stable);
-  }
-  const final = { def: stable.def, ref: stable.ref };
-  scanTokensForFootnotes(tokens.slice(boundary.count), final);
-
-  const nextOffset = startOffset + boundary.length;
+  const { checkpoint, def, ref } = scanFootnoteLines(markdown, start);
   let prefix = "";
-  if (nextOffset > 0) {
+  if (checkpoint.offset > 0) {
     prefix =
-      resumed && prev !== null && nextOffset === prev.offset
+      resumed && prev !== null && checkpoint.offset === prev.checkpoint.offset
         ? prev.prefix
-        : copyString(input.slice(0, nextOffset));
+        : markdown.slice(0, checkpoint.offset);
   }
-  footnoteMemo = {
-    def: final.def,
-    input: markdown,
-    offset: nextOffset,
-    prefix,
-    ref: final.ref,
-    stableDef: stable.def,
-    stableRef: stable.ref,
-  };
-  return {
-    hasDefinition: final.def,
-    hasReference: final.ref,
-    resumedFrom: startOffset,
-  };
+  footnoteMemo = { checkpoint, def, input: markdown, prefix, ref };
+  return { hasDefinition: def, hasReference: ref, resumedFrom: start.offset };
 };
 
 export const hasFootnoteReference = (input: string): boolean =>
