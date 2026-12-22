@@ -4,7 +4,7 @@
 // e.g. "20~25°C" → "20\~25°C" (not strikethrough)
 // Does NOT escape ~~ (double tilde, valid strikethrough syntax).
 
-import { isInsideCodeBlock } from "./code-block-utils";
+import { getScan, inMathAt, isCodeAt } from "./scan";
 
 // Match a single ~ that is:
 // - preceded by a word character (letter, number, or underscore)
@@ -39,7 +39,10 @@ const SINGLE_TILDE_PATTERN = new RegExp(
   "giu"
 );
 
-export const handleSingleTildeEscape = (text: string): string => {
+export const handleSingleTildeEscape = (
+  text: string,
+  inlineMath = false
+): string => {
   if (!text || typeof text !== "string") {
     return text;
   }
@@ -49,6 +52,7 @@ export const handleSingleTildeEscape = (text: string): string => {
     return text;
   }
 
+  const scan = getScan(text);
   return text.replace(
     SINGLE_TILDE_PATTERN,
     (match, tagOrUrl, precedingChar, offset) => {
@@ -58,8 +62,11 @@ export const handleSingleTildeEscape = (text: string): string => {
 
       const tildeOffset = offset + precedingChar.length;
 
-      // Don't escape inside code blocks
-      if (isInsideCodeBlock(text, tildeOffset)) {
+      // In TeX, a tilde can represent a nonbreaking space.
+      if (
+        isCodeAt(scan, tildeOffset) ||
+        inMathAt(scan, tildeOffset, inlineMath)
+      ) {
         return match;
       }
 

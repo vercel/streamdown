@@ -145,3 +145,15 @@ describe("single tilde escape (#445)", () => {
     );
   });
 });
+
+describe("single tildes in math", () => {
+  it("preserves TeX spacing while escaping adjacent prose", () => {
+    const math = "$$\\text{Figure~1}$$";
+    expect(remend(`${math} 20~25`)).toBe(`${math} 20\\~25`);
+  });
+
+  it("respects inline math without treating prices as math by default", () => {
+    expect(remend("$a~b$", { inlineKatex: true })).toBe("$a~b$");
+    expect(remend("$20~25")).toBe("$20\\~25");
+  });
+});

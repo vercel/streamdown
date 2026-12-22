@@ -344,6 +344,16 @@ const getEnabledBuiltInHandlers = (
             : undefined,
         };
       }
+      if (handler.name === "singleTilde") {
+        return {
+          handler: {
+            ...handler,
+            handle: (text: string) =>
+              handleSingleTildeEscape(text, emphasisFlags.inlineMath),
+          },
+          earlyReturn,
+        };
+      }
       // Special case: wrap emphasis handler to pass its options
       if (handler.name === "emphasis") {
         return {
