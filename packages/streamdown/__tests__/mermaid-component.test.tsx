@@ -236,6 +236,94 @@ describe("Mermaid Component", () => {
     expect(receivedCause).toBe(thrown);
   });
 
+  it("should show an error when a previously valid chart becomes invalid", async () => {
+    const mockRender = vi.fn().mockResolvedValueOnce({
+      svg: '<svg data-testid="valid-svg"><text>Valid</text></svg>',
+    });
+    const plugin = createMockMermaidPlugin(mockRender);
+
+    const { container, rerender } = renderWithContext(
+      <Mermaid chart={simpleChart} />,
+      {},
+      { mermaid: plugin }
+    );
+
+    await waitFor(() => {
+      const svg = container.querySelector('[data-testid="valid-svg"]');
+      expect(svg).toBeTruthy();
+    });
+
+    // Closed fence, same as the first render, but now the chart is invalid
+    mockRender.mockRejectedValueOnce(new Error("Parse error on line 2"));
+
+    rerender(<Mermaid chart="new invalid chart" />);
+
+    await waitFor(() => {
+      expect(container.textContent).toContain("Parse error on line 2");
+    });
+    // The last valid diagram stays visible below the error
+    expect(container.querySelector('[data-testid="valid-svg"]')).toBeTruthy();
+  });
+
+  it("should render the custom error component alongside the last valid SVG", async () => {
+    const mockRender = vi.fn().mockResolvedValueOnce({
+      svg: '<svg data-testid="valid-svg"><text>Valid</text></svg>',
+    });
+    const plugin = createMockMermaidPlugin(mockRender);
+
+    let receivedCause: unknown;
+    const CustomError = ({
+      cause,
+      error,
+      hasFallback,
+      retry,
+    }: {
+      cause?: unknown;
+      error: string;
+      chart: string;
+      hasFallback: boolean;
+      retry: () => void;
+    }) => {
+      receivedCause = cause;
+      return (
+        <div data-testid="custom-error">
+          Custom Error: {error} (hasFallback: {String(hasFallback)})
+          <button onClick={retry} type="button">
+            Retry
+          </button>
+        </div>
+      );
+    };
+
+    const { container, rerender } = renderWithContext(
+      <Mermaid chart={simpleChart} />,
+      { mermaid: { errorComponent: CustomError } },
+      { mermaid: plugin }
+    );
+
+    await waitFor(() => {
+      const svg = container.querySelector('[data-testid="valid-svg"]');
+      expect(svg).toBeTruthy();
+    });
+
+    const thrown = new Error("Parse error on line 2");
+    mockRender.mockRejectedValueOnce(thrown);
+    rerender(<Mermaid chart="new invalid chart" />);
+
+    await waitFor(() => {
+      const customError = container.querySelector(
+        '[data-testid="custom-error"]'
+      );
+      expect(customError).toBeTruthy();
+      expect(customError?.textContent).toContain("Parse error on line 2");
+      expect(customError?.textContent).toContain("hasFallback: true");
+      expect(customError?.querySelector("button")).toBeTruthy();
+    });
+    // The last valid diagram stays visible alongside the custom error
+    expect(container.querySelector('[data-testid="valid-svg"]')).toBeTruthy();
+    expect(receivedCause).toBe(thrown);
+  });
+
   it("should render in fullscreen mode", async () => {
     const { container } = renderWithContext(
       <Mermaid chart={simpleChart} fullscreen={true} />
