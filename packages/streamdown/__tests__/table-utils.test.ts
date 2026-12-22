@@ -5,6 +5,7 @@ import { createElement } from "react";
 import rehypeRaw from "rehype-raw";
 import remarkGfm from "remark-gfm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Streamdown as CoreStreamdown } from "../core";
 import { Streamdown } from "../index";
 import { Markdown } from "../lib/markdown";
 import {
@@ -319,6 +320,52 @@ describe("Table Utils", () => {
         expect(extractTableDataFromElement(restored)).toEqual(
           extractTableDataFromElement(table)
         );
+      });
+
+      it("keeps adjacent formulas free of separator text in the core entry", () => {
+        const draw = (source: string): HTMLTableElement =>
+          render(
+            createElement(
+              CoreStreamdown,
+              { mode: "static", plugins: { math: createMathPlugin() } },
+              source
+            )
+          ).container.querySelector("table") as HTMLTableElement;
+        const table = draw("| A |\n| --- |\n| **$$x$$**$$y$$ |");
+        const restored = draw(
+          tableDataToMarkdown(extractTableDataFromElement(table))
+        );
+        expect(getAnnotations(restored)).toEqual(["x", "y"]);
+        expect(extractTableDataFromElement(restored)).toEqual(
+          extractTableDataFromElement(table)
+        );
+      });
+
+      it.each([
+        ["Streamdown", Streamdown],
+        ["streamdown/core", CoreStreamdown],
+      ] as const)("keeps three or more adjacent formulas separate with %s", (_, Component) => {
+        const draw = (source: string): HTMLTableElement =>
+          render(
+            createElement(
+              Component,
+              { mode: "static", plugins: { math: createMathPlugin() } },
+              source
+            )
+          ).container.querySelector("table") as HTMLTableElement;
+        const table = draw("| A |\n| --- |\n| **$$x$$**$$y$$**$$z$$**$$w$$ |");
+        expect(getAnnotations(table)).toEqual(["x", "y", "z", "w"]);
+
+        const data = extractTableDataFromElement(table);
+        expect(data.rows).toEqual([["xyzw"]]);
+        const markdown = tableDataToMarkdown(data);
+        expect(markdown).toBe(
+          "| A |\n| --- |\n| $$x$$**$$y$$**$$z$$**$$w$$** |"
+        );
+
+        const restored = draw(markdown);
+        expect(getAnnotations(restored)).toEqual(["x", "y", "z", "w"]);
+        expect(extractTableDataFromElement(restored)).toEqual(data);
       });
 
       it("keeps math inside a link", () => {

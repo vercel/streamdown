@@ -535,20 +535,18 @@ const escapeCellKeepingTokens = (
     ) {
       continue;
     }
-    const markdown = token.markdown ?? mathToMarkdown(source);
+    let markdown = token.markdown ?? mathToMarkdown(source);
     let prefix = cell.slice(position, start);
     // Links start with "[", images with "![", so this only protects links.
     const escapeBang = markdown.startsWith("[") && prefix.endsWith("!");
     if (escapeBang) {
       prefix = prefix.slice(0, -1);
     }
-    // Adjacent math fences would merge into one longer dollar run.
-    const separator =
-      token.markdown === undefined && prefix === "" && result.endsWith("$")
-        ? "<!-- -->"
-        : "";
-    result +=
-      escapeText(prefix) + separator + (escapeBang ? "\\!" : "") + markdown;
+    // Markdown emphasis separates adjacent math fences without requiring raw HTML.
+    if (token.markdown === undefined && prefix === "" && result.endsWith("$")) {
+      markdown = `**${markdown}**`;
+    }
+    result += escapeText(prefix) + (escapeBang ? "\\!" : "") + markdown;
     position = start + source.length;
   }
   return result + escapeText(cell.slice(position));
@@ -559,8 +557,8 @@ const escapeCellKeepingTokens = (
 // code units per input code unit (the largest escape is & -> &amp;), plus
 // whatever a formula's Markdown adds beyond that for its TeX: at most one
 // more per code unit (| -> \vert plus a space), eight for the fences and
-// padding, and eight for an adjacent-formula separator, estimated without
-// serialising the formula.
+// padding, and four for the ** ** that separates adjacent formulas, estimated
+// without serialising the formula.
 const maxMarkdownCells = 100_000;
 const maxMarkdownOutputSize = 5_000_000;
 
@@ -569,7 +567,7 @@ const getTokenOverhead = (tokens: CellToken[] = []): number => {
   for (const { source, markdown } of tokens) {
     overhead +=
       markdown === undefined
-        ? source.length + 16
+        ? source.length + 12
         : Math.max(0, markdown.length - source.length * 5);
   }
   return overhead;
