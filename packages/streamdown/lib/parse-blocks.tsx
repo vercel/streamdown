@@ -284,11 +284,12 @@ const isBlockBreakLine = (
   }
   let count = 0;
   let sawSpace = false;
+  let splitBySpace = false;
   for (let i = pos; i < end; i += 1) {
     const c = text.charCodeAt(i);
     if (c === ch) {
-      if (sawSpace && inParagraph && ch === 45) {
-        sawSpace = true;
+      if (sawSpace) {
+        splitBySpace = true;
       }
       count += 1;
     } else if (c === 32 || c === 9) {
@@ -297,7 +298,7 @@ const isBlockBreakLine = (
       return false;
     }
   }
-  return count >= 3 || (inParagraph && ch === 45 && !sawSpace);
+  return count >= 3 || (inParagraph && ch === 45 && !splitBySpace);
 };
 
 const isAtxHeadingLine = (text: string, pos: number, end: number): boolean => {
@@ -488,20 +489,31 @@ const stepBlockLine = (
   );
 };
 
-const findLineSpan = (input: string, start: number, hasCr: boolean) => {
-  const nl = input.indexOf("\n", start);
-  const cr = hasCr ? input.indexOf("\r", start) : -1;
-  if (cr !== -1 && (nl === -1 || cr < nl)) {
-    const crlf = cr + 1 < input.length && input.charCodeAt(cr + 1) === 10;
-    return {
-      committable: crlf || cr + 1 < input.length,
-      lineEnd: cr,
-      next: crlf ? cr + 2 : cr + 1,
-    };
-  }
-  return nl !== -1
-    ? { committable: true, lineEnd: nl, next: nl + 1 }
-    : { committable: false, lineEnd: input.length, next: input.length };
+// Monotonic line scanner: caches the next LF and CR positions so mixed line
+// endings never scan to EOF repeatedly.
+const createLineScanner = (input: string, start: number) => {
+  let nextNl = input.indexOf("\n", start);
+  let nextCr = input.indexOf("\r", start);
+  return (pos: number) => {
+    if (nextNl !== -1 && nextNl < pos) {
+      nextNl = input.indexOf("\n", pos);
+    }
+    if (nextCr !== -1 && nextCr < pos) {
+      nextCr = input.indexOf("\r", pos);
+    }
+    if (nextCr !== -1 && (nextNl === -1 || nextCr < nextNl)) {
+      const crlf =
+        nextCr + 1 < input.length && input.charCodeAt(nextCr + 1) === 10;
+      return {
+        committable: crlf || nextCr + 1 < input.length,
+        lineEnd: nextCr,
+        next: crlf ? nextCr + 2 : nextCr + 1,
+      };
+    }
+    return nextNl !== -1
+      ? { committable: true, lineEnd: nextNl, next: nextNl + 1 }
+      : { committable: false, lineEnd: input.length, next: input.length };
+  };
 };
 
 const midLineCheckpoint = (
@@ -536,38 +548,41 @@ const midLineCheckpoint = (
     : { ...s, def: committed.def, offset: cut, ref: committed.ref };
 };
 
+const isMidLineStart = (
+  input: string,
+  lineStart: number,
+  startOffset: number
+): boolean =>
+  lineStart === startOffset &&
+  lineStart > 0 &&
+  input.charCodeAt(lineStart - 1) !== 10 &&
+  input.charCodeAt(lineStart - 1) !== 13;
+
 const scanFootnoteLines = (
   input: string,
   start: FootnoteCheckpoint
 ): { checkpoint: FootnoteCheckpoint; def: boolean; ref: boolean } => {
-  const hasCr = input.includes("\r");
+  const nextLine = createLineScanner(input, start.offset);
   const s: FootnoteCheckpoint = { ...start };
   let checkpoint = start;
   let paraStart = -1;
   let paraEnd = -1;
+  let paraHasUnmatched = false;
   const flush = (): void => {
     if (paraStart !== -1) {
       scanInlineForFootnotes(input, paraStart, paraEnd, s);
       paraStart = -1;
       paraEnd = -1;
+      paraHasUnmatched = false;
     }
   };
 
   for (let cursor = start.offset; cursor < input.length; ) {
     const lineStart = cursor;
-    const { committable, lineEnd, next } = findLineSpan(
-      input,
-      lineStart,
-      hasCr
-    );
+    const { committable, lineEnd, next } = nextLine(lineStart);
     cursor = next;
-    const midLine =
-      lineStart === start.offset &&
-      lineStart > 0 &&
-      input.charCodeAt(lineStart - 1) !== 10 &&
-      input.charCodeAt(lineStart - 1) !== 13;
     const blockDone =
-      !midLine &&
+      !isMidLineStart(input, lineStart, start.offset) &&
       (s.fence !== null && stepFenceLine(input, lineStart, lineEnd, s)
         ? true
         : stepBlockLine(input, lineStart, lineEnd, s, flush));
@@ -579,12 +594,15 @@ const scanFootnoteLines = (
     }
     if (paraStart === -1) {
       paraStart = lineStart;
+      paraHasUnmatched = false;
     }
     paraEnd = lineEnd;
     s.inParagraph = true;
-    if (committable) {
+    if (committable && !paraHasUnmatched) {
       const tentative = { def: s.def, ref: s.ref };
-      if (!scanInlineForFootnotes(input, paraStart, paraEnd, tentative)) {
+      if (scanInlineForFootnotes(input, paraStart, paraEnd, tentative)) {
+        paraHasUnmatched = true;
+      } else {
         s.ref = tentative.ref;
         s.def = tentative.def;
         paraStart = -1;

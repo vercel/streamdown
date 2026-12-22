@@ -371,5 +371,15 @@ describe("incremental footnote and link-definition checks", () => {
     }
     expect(maxTail).toBeLessThan(150);
     expect(performance.now() - nlStart).toBeLessThan(100);
+
+    const unmatchedTickLines = `\`open\n${"plain line without blank lines\n".repeat(4000)}[^1]\n`;
+    const unmatchedStart = performance.now();
+    expect(scanFootnotes(unmatchedTickLines).hasReference).toBe(true);
+    expect(performance.now() - unmatchedStart).toBeLessThan(100);
+
+    const mixedLineEndings = `${"plain line\n".repeat(10_000)}\r[^1]`;
+    const mixedStart = performance.now();
+    expect(scanFootnotes(mixedLineEndings).hasReference).toBe(true);
+    expect(performance.now() - mixedStart).toBeLessThan(100);
   });
 });
