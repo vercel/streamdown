@@ -30,6 +30,7 @@ interface OpenFence {
 
 interface OpenHtmlBlock {
   end: string;
+  listIndent: number;
   quoteDepth: number;
 }
 
@@ -473,20 +474,24 @@ const stepHtmlLine = (
 ): boolean => {
   const html = s.html as OpenHtmlBlock;
   const q = skipQuoteMarkers(input, lineStart, lineEnd, html.quoteDepth);
-  if (q.depth < html.quoteDepth) {
+  const { indent, pos } = measureIndent(input, q.pos, lineEnd);
+  if (
+    q.depth < html.quoteDepth ||
+    (pos < lineEnd && html.listIndent > 0 && indent < html.listIndent)
+  ) {
     s.html = null;
     s.inParagraph = false;
     s.listIndent = 0;
     return false;
   }
   if (html.end === "\n") {
-    if (isSpacesOnly(input, q.pos, lineEnd)) {
+    if (pos === lineEnd) {
       s.html = null;
       s.inParagraph = false;
     }
     return true;
   }
-  if (lineClosesHtmlBlock(input, q.pos, lineEnd, html.end)) {
+  if (lineClosesHtmlBlock(input, pos, lineEnd, html.end)) {
     s.html = null;
     s.inParagraph = false;
   }
@@ -541,7 +546,7 @@ const openFenceOrHeading = (
     const closesSameLine =
       htmlEnd !== "\n" && lineClosesHtmlBlock(input, pos, lineEnd, htmlEnd);
     if (!closesSameLine) {
-      s.html = { end: htmlEnd, quoteDepth };
+      s.html = { end: htmlEnd, listIndent: s.listIndent, quoteDepth };
     }
     return true;
   }

@@ -367,6 +367,8 @@ Some text after.
       "# Triple backticks inside standalone span HTML block\n\n<span>\n```\n</span>\n\nReal[^1].\n\n[^1]: Note.\n",
       '# Triple backticks inside standalone custom HTML block\n\n<ai-thinking data-x=">">\n```\n</ai-thinking>\n\nReal[^1].\n\n[^1]: Note.\n',
       "# Inline span with footnote\n\n<span>Real[^1].</span>\n\n[^1]: Note.\n",
+      "# HTML block in list item ended by dedent\n\n- <pre>\n  inside list\nReal[^1].\n\n[^1]: Note.\n",
+      "# HTML comment in list item ended by dedent\n\n- <!--\n  comment in list\nReal[^1].\n\n[^1]: Note.\n",
     ];
 
     for (const markdown of cases) {
