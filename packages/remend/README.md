@@ -82,6 +82,7 @@ Available options:
 | `inlineCode` | Complete inline code formatting (`` ` ``) |
 | `singleTilde` | Escape single `~` between word characters to prevent false strikethrough (e.g. `20~25`) |
 | `strikethrough` | Complete strikethrough formatting (`~~`) |
+| `cjkEmphasis` | Match emphasis beside CJK text as `remark-cjk-friendly` does — defaults to `false`; Streamdown turns it on with `@streamdown/cjk` |
 | `katex` | Complete block KaTeX math (`$$`) |
 | `inlineKatex` | Complete inline KaTeX math (`$`) — defaults to `false` to avoid ambiguity with currency symbols |
 | `setextHeadings` | Handle incomplete setext headings |

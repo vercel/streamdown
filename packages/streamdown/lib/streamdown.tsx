@@ -802,7 +802,8 @@ const useStreamdown = (
     [allowedTags]
   );
 
-  // @streamdown/cjk ends bare URLs at CJK punctuation, so repair must too.
+  // @streamdown/cjk ends bare URLs at CJK punctuation and lets emphasis open
+  // and close beside CJK text, so repair must too.
   // Pending inline markers are only held while streaming, so the last render
   // reveals any trailing marker that turned out to be literal.
   // Memoized so repairStream keeps its state while the props are unchanged.
@@ -810,12 +811,14 @@ const useStreamdown = (
   const effectiveRemendOptions = useMemo(() => {
     const cjkBoundary =
       hasCjk && remendOptions?.cjkAutolinkBoundary === undefined;
-    if (!(cjkBoundary || remendOptions?.pendingInlineMarkers)) {
+    const cjkEmphasis = hasCjk && remendOptions?.cjkEmphasis === undefined;
+    if (!(cjkBoundary || cjkEmphasis || remendOptions?.pendingInlineMarkers)) {
       return remendOptions;
     }
     return {
       ...remendOptions,
       ...(cjkBoundary && { cjkAutolinkBoundary: true }),
+      ...(cjkEmphasis && { cjkEmphasis: true }),
       ...(remendOptions?.pendingInlineMarkers && {
         pendingInlineMarkers: isAnimating,
       }),

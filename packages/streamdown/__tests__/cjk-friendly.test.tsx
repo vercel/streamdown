@@ -5,6 +5,9 @@ import type { Pluggable } from "unified";
 import { describe, expect, it } from "vitest";
 import { Streamdown } from "../index";
 
+const MARKER_PATTERN = /[*~]/;
+const LAST_CLOSER_PATTERN = /(\*\*|~~)[^*~]*$/;
+
 describe("CJK (Chinese, Japanese, Korean) Friendly Support (#185)", () => {
   describe("Japanese text with emphasis", () => {
     it("renders bold text with Japanese parentheses correctly", () => {
@@ -546,6 +549,31 @@ describe("CJK (Chinese, Japanese, Korean) Friendly Support (#185)", () => {
 
       // With parseIncompleteMarkdown enabled (default), should complete the emphasis
       expect(container.textContent).toBeTruthy();
+    });
+
+    it.each([
+      ["Chinese", "这是**“重点”**内容，后面还有。"],
+      ["Japanese", "これは**「重要」**です。続きます。"],
+      ["inline code", "运行**`ls`**命令就行。"],
+      ["strikethrough", "价格~~“旧的”~~新的。"],
+    ])("shows no stray markers after streamed emphasis: %s", (_, content) => {
+      const { container, rerender } = render(<Streamdown plugins={{ cjk }} />);
+      const closed = content.search(LAST_CLOSER_PATTERN) + 2;
+      for (let end = closed; end <= content.length; end += 1) {
+        rerender(
+          <Streamdown isAnimating plugins={{ cjk }}>
+            {content.slice(0, end)}
+          </Streamdown>
+        );
+        expect(container.textContent).not.toMatch(MARKER_PATTERN);
+      }
+    });
+
+    it("keeps the CommonMark emphasis rules without the plugin", () => {
+      const { container } = render(
+        <Streamdown isAnimating>{"这是**“重点”**内容"}</Streamdown>
+      );
+      expect(container.textContent).toBe("这是**“重点”内容");
     });
 
     it("handles streaming scenario with CJK text", () => {

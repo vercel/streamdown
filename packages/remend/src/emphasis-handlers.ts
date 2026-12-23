@@ -17,6 +17,8 @@ export interface EmphasisFlags {
   boldItalic: boolean;
   /** Whether CJK punctuation ends a bare URL, as with @streamdown/cjk */
   cjkAutolinkBoundary: boolean;
+  /** Whether markers flank beside CJK text, as with @streamdown/cjk */
+  cjkEmphasis: boolean;
   inlineCode: boolean;
   /** Whether a lone `$` opens math, which hides the markers inside it */
   inlineMath: boolean;
@@ -427,7 +429,8 @@ const healEmphasis = (text: string, flags: EmphasisFlags): string => {
   const match = matchDelimiterRuns(
     text,
     flags.inlineMath,
-    flags.cjkAutolinkBoundary
+    flags.cjkAutolinkBoundary,
+    flags.cjkEmphasis
   );
   const last = match.runs.at(-1);
   const trailing =
@@ -437,7 +440,8 @@ const healEmphasis = (text: string, flags: EmphasisFlags): string => {
       text,
       insertAt,
       flags.inlineMath,
-      flags.cjkAutolinkBoundary
+      flags.cjkAutolinkBoundary,
+      flags.cjkEmphasis
     ),
     flags,
     gates: prepareGates(text, insertAt, match),
@@ -456,7 +460,8 @@ const healEmphasis = (text: string, flags: EmphasisFlags): string => {
     const prefix = matchDelimiterRuns(
       text.slice(0, trailing.index),
       flags.inlineMath,
-      flags.cjkAutolinkBoundary
+      flags.cjkAutolinkBoundary,
+      flags.cjkEmphasis
     );
     const asText = { ...trailing, count: trailing.length };
     const streaming = trailing.count > 0 || trailing.closesPartially;
