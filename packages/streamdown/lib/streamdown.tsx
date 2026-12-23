@@ -1393,10 +1393,12 @@ const useStreamdown = (
       shouldNormalizeHtmlIndentation,
       shouldParseIncompleteMarkdown,
       ...props,
-      // Plugins passed by the app, and the animation, may look across rows.
+      // Plugins and handlers passed by the app, and the animation, may look
+      // across rows.
       reuseRows:
         rehypePlugins === defaultRehypePluginsArray &&
         remarkPlugins === defaultRemarkPluginsArray &&
+        !props.remarkRehypeOptions &&
         !blockAnimatePlugin,
     };
   };

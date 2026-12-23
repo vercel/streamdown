@@ -109,6 +109,7 @@ describe("parseStreamingTable", () => {
     ["math and CJK", { plugins: { math, cjk } }, true],
     ["a direction", { dir: "auto" as const }, true],
     ["a plugin from the app", { remarkPlugins: [remarkGfm] }, false],
+    ["handlers from the app", { remarkRehypeOptions: { handlers: {} } }, false],
     ["animation", { animated: true, isAnimating: true }, false],
   ])("streams the same table as a full parse with %s", (_name, props, reuses) => {
     const row =
