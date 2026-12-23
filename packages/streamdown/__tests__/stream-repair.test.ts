@@ -5,6 +5,7 @@ import {
   hasFootnoteReference,
   hasLinkDefinition,
   parseMarkdownIntoBlocks,
+  scanFootnotes,
 } from "../lib/parse-blocks";
 import {
   advanceStableLength,
@@ -267,5 +268,154 @@ describe("incremental footnote and link-definition checks", () => {
         }
       }
     }
+  });
+
+  it("matches a fresh code-aware footnote scan at every streamed prefix", () => {
+    const freshScan = (input: string) => {
+      scanFootnotes("unrelated reset document\n");
+      const res = scanFootnotes(input);
+      return {
+        hasDefinition: res.hasDefinition,
+        hasReference: res.hasReference,
+      };
+    };
+
+    const docs = [
+      "Use `[^1]` and `[^2]: def` here.\n\nNext paragraph.\n",
+      "```js\nconst re = /[^a-z]/;\n// [^1]: def\n```\n\nAfter.\n",
+      "~~~md\n[^1]\n[^1]: def\n~~~\n\nReal[^2].\n\n[^2]: real\n",
+      "Intro\r\n\r\n```ts\r\nconst r = /[^a-z]/;\r\n```\r\n\r\nAfter\r\n",
+      "Intro.\n\n    [^1]\n    [^1]: indented\n\nAfter.\n",
+      "Open `[^1] closes on` same paragraph.\n\nNext.\n",
+      "Escaped \\`[^1]\\` and \\\\`[^2]`.\n\nNext.\n",
+    ];
+
+    for (const doc of docs) {
+      const steps = prefixes(doc, 1);
+      scanFootnotes("unrelated reset document\n");
+      const streamed = steps.map((step) => {
+        const res = scanFootnotes(step);
+        return {
+          hasDefinition: res.hasDefinition,
+          hasReference: res.hasReference,
+        };
+      });
+      for (let i = 0; i < steps.length; i += 1) {
+        expect(streamed[i]).toEqual(freshScan(steps[i]));
+      }
+    }
+  });
+
+  it("resumes from checkpoints instead of rescanning the whole reply on streaming chunks", () => {
+    const sections = Array.from(
+      { length: 80 },
+      (_, i) =>
+        `## Section ${i + 1}\n\nUse \`[^a-z]\` in paragraph ${i + 1} with **bold**.\n\n\`\`\`ts\nconst r${i} = /[^0-9_]/g;\n// [^${i}]: comment\n\`\`\`\n`
+    ).join("\n");
+
+    const steps: string[] = [];
+    for (let i = 40; i < sections.length; i += 40) {
+      steps.push(remend(sections.slice(0, i)));
+    }
+    steps.push(sections);
+
+    scanFootnotes("unrelated reset document\n");
+    let maxRescanTail = 0;
+    let lastResumedFrom = 0;
+    for (const step of steps) {
+      const res = scanFootnotes(step);
+      expect(res.hasReference).toBe(false);
+      expect(res.hasDefinition).toBe(false);
+      if (step.length > 500) {
+        expect(res.resumedFrom).toBeGreaterThanOrEqual(lastResumedFrom);
+        lastResumedFrom = res.resumedFrom;
+        maxRescanTail = Math.max(maxRescanTail, step.length - res.resumedFrom);
+      }
+    }
+    expect(maxRescanTail).toBeLessThan(400);
+    expect(lastResumedFrom).toBeGreaterThan(sections.length - 400);
+    expect(parseMarkdownIntoBlocks(sections).length).toBeGreaterThan(100);
+  });
+
+  it("stays linear on adversarial backtick runs, deep nesting, and single-newline streams", () => {
+    const manyRuns = `[^a] ${Array.from({ length: 600 }, (_, k) => `${"`".repeat(k + 1)} `).join("")}`;
+    const start = performance.now();
+    const res = scanFootnotes(manyRuns);
+    expect(res.hasReference).toBe(true);
+    expect(res.hasDefinition).toBe(false);
+    expect(performance.now() - start).toBeLessThan(100);
+
+    const deepQuotes = `${"> ".repeat(5000)}[^1]`;
+    expect(scanFootnotes(deepQuotes).hasReference).toBe(true);
+
+    const deepLists = `${Array.from({ length: 2000 }, (_, i) => `${"  ".repeat(i)}- x`).join("\n")}\n[^1]`;
+    const listStart = performance.now();
+    expect(scanFootnotes(deepLists).hasReference).toBe(true);
+    expect(performance.now() - listStart).toBeLessThan(100);
+
+    const singleNlLines = [
+      "Use `[^1]` on line 1.",
+      ...Array.from(
+        { length: 400 },
+        (_, i) => `Line ${i} with plain text and no blank lines.`
+      ),
+    ].join("\n");
+    scanFootnotes("unrelated reset document\n");
+    const nlStart = performance.now();
+    let maxTail = 0;
+    for (let i = 50; i <= singleNlLines.length; i += 50) {
+      const chunkRes = scanFootnotes(singleNlLines.slice(0, i));
+      if (i > 200) {
+        maxTail = Math.max(maxTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxTail).toBeLessThan(150);
+    expect(performance.now() - nlStart).toBeLessThan(100);
+
+    const unmatchedTickLines = `\`open\n${"plain line without blank lines\n".repeat(4000)}[^1]\n`;
+    const unmatchedStart = performance.now();
+    expect(scanFootnotes(unmatchedTickLines).hasReference).toBe(true);
+    expect(performance.now() - unmatchedStart).toBeLessThan(100);
+
+    const mixedLineEndings = `${"plain line\n".repeat(10_000)}\r[^1]`;
+    const mixedStart = performance.now();
+    expect(scanFootnotes(mixedLineEndings).hasReference).toBe(true);
+    expect(performance.now() - mixedStart).toBeLessThan(100);
+
+    // Streamed unmatched backtick across 600 lines stays incremental (no O(n^2) rescan).
+    const streamedUnmatched = `Use \`[^1]\` and \`open\n${"plain streaming line without backticks or blank lines\n".repeat(600)}`;
+    scanFootnotes("unrelated reset document\n");
+    let maxUnmatchedTail = 0;
+    for (let i = 54; i <= streamedUnmatched.length; i += 54) {
+      const chunkRes = scanFootnotes(streamedUnmatched.slice(0, i));
+      if (i > 400) {
+        maxUnmatchedTail = Math.max(maxUnmatchedTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxUnmatchedTail).toBeLessThan(400);
+
+    // Streamed long single line after an early newline stays bounded in no-bracket fast path.
+    const longLineNoBracket = `a\n${"x".repeat(20_000)}`;
+    scanFootnotes("unrelated reset document\n");
+    let maxNoBracketTail = 0;
+    for (let i = 100; i <= longLineNoBracket.length; i += 100) {
+      const chunkRes = scanFootnotes(longLineNoBracket.slice(0, i));
+      if (i > 400) {
+        maxNoBracketTail = Math.max(maxNoBracketTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxNoBracketTail).toBeLessThan(300);
+
+    // Streamed long single line inside an unclosed <pre> block checkpoints mid-line.
+    const longPreLine = `Use \`[^1]\`.\n\n<pre>\n${"X".repeat(20_000)}`;
+    scanFootnotes("unrelated reset document\n");
+    let maxPreTail = 0;
+    for (let i = 100; i <= longPreLine.length; i += 100) {
+      const chunkRes = scanFootnotes(longPreLine.slice(0, i));
+      if (i > 800) {
+        maxPreTail = Math.max(maxPreTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxPreTail).toBeLessThan(800);
   });
 });
