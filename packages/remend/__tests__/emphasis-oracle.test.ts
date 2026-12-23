@@ -1,6 +1,8 @@
 import fc from "fast-check";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
+import { cjkFriendlyExtension } from "micromark-extension-cjk-friendly";
+import { gfmStrikethroughCjkFriendly } from "micromark-extension-cjk-friendly-gfm-strikethrough";
 import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
 import { describe, expect, it } from "vitest";
 import remend from "../src";
@@ -11,9 +13,12 @@ interface Node {
   type: string;
 }
 
-const parse = (markdown: string): Node =>
+// `cjk` parses as @streamdown/cjk does
+const parse = (markdown: string, cjk = false): Node =>
   fromMarkdown(markdown, {
-    extensions: [gfmStrikethrough()],
+    extensions: cjk
+      ? [cjkFriendlyExtension(), gfmStrikethroughCjkFriendly()]
+      : [gfmStrikethrough()],
     mdastExtensions: [gfmStrikethroughFromMarkdown()],
   });
 
@@ -100,7 +105,7 @@ const inlineSpans = (root: Node): Set<string> => {
 
 // A heal is faithful when it keeps the block structure, keeps the visible text the same,
 // and every span it closes holds authored content
-const faithful = (input: string, healed: string): boolean => {
+const faithful = (input: string, healed: string, cjk = false): boolean => {
   if (healed === input) {
     return true;
   }
@@ -108,8 +113,8 @@ const faithful = (input: string, healed: string): boolean => {
   while (cut < input.length && input[cut] === healed[cut]) {
     cut++;
   }
-  const inputTree = parse(input);
-  const healedTree = parse(healed);
+  const inputTree = parse(input, cjk);
+  const healedTree = parse(healed, cjk);
   if (blockShape(healedTree) !== blockShape(inputTree)) {
     return false;
   }
@@ -153,9 +158,13 @@ const WITHOUT_EMPHASIS = {
   strikethrough: false,
 };
 
-const healsCleanly = (input: string, heal: (text: string) => string) => {
+const healsCleanly = (
+  input: string,
+  heal: (text: string) => string,
+  cjk: boolean
+) => {
   const healed = heal(input);
-  return heal(healed) === healed && faithful(input, healed);
+  return heal(healed) === healed && faithful(input, healed, cjk);
 };
 
 const ALPHABETS = [
@@ -170,6 +179,25 @@ const ALPHABETS = [
   {
     name: "links",
     tokens: ["a", " ", "*", "**", "_", "~~", "`", "[", "](u)", "]"],
+  },
+  {
+    name: "CJK",
+    cjk: true,
+    tokens: [
+      "a",
+      "中",
+      "가",
+      "𠀀",
+      "。",
+      "“",
+      ".",
+      " ",
+      "*",
+      "**",
+      "_",
+      "~~",
+      "`",
+    ],
   },
 ];
 
@@ -194,6 +222,7 @@ describe("emphasis oracle", () => {
 
   it.each(ALPHABETS)("heals $name samples idempotently and faithfully", ({
     tokens,
+    cjk = false,
   }) => {
     fc.assert(
       fc.property(
@@ -201,10 +230,13 @@ describe("emphasis oracle", () => {
         (parts) => {
           const input = parts.join("");
           // Samples the other handlers already mangle say nothing about emphasis
-          fc.pre(healsCleanly(input, (text) => remend(text, WITHOUT_EMPHASIS)));
-          const healed = remend(input);
-          expect(remend(healed)).toBe(healed);
-          expect(faithful(input, healed)).toBe(true);
+          fc.pre(
+            healsCleanly(input, (text) => remend(text, WITHOUT_EMPHASIS), cjk)
+          );
+          const options = { cjkEmphasis: cjk };
+          const healed = remend(input, options);
+          expect(remend(healed, options)).toBe(healed);
+          expect(faithful(input, healed, cjk)).toBe(true);
         }
       ),
       { numRuns: Number(process.env.NUM_RUNS ?? 2000) }

@@ -60,6 +60,12 @@ export interface RemendOptions {
    * `@streamdown/cjk`. Defaults to `false` — plain GFM links past it.
    */
   cjkAutolinkBoundary?: boolean | undefined;
+  /**
+   * Match emphasis beside CJK text as `remark-cjk-friendly` does (e.g., the
+   * second `**` in `这是**“重点”**内容` closes the bold), matching
+   * `@streamdown/cjk`. Defaults to `false` — CommonMark reads it as an opener.
+   */
+  cjkEmphasis?: boolean | undefined;
   /** Escape > as comparison operators in list items (e.g., `- > 25` → `- \> 25`) */
   comparisonOperators?: boolean | undefined;
   /** Custom handlers to extend remend */
@@ -149,7 +155,11 @@ const builtInHandlers: Array<{
   handler: RemendHandler;
   optionKey: keyof Omit<
     RemendOptions,
-    "cjkAutolinkBoundary" | "handlers" | "linkMode" | "pendingInlineMarkers"
+    | "cjkAutolinkBoundary"
+    | "cjkEmphasis"
+    | "handlers"
+    | "linkMode"
+    | "pendingInlineMarkers"
   >;
   earlyReturn?: (result: string) => boolean;
 }> = [
@@ -295,6 +305,7 @@ const getEnabledBuiltInHandlers = (
     bold: isEnabled(options?.bold),
     boldItalic: isEnabled(options?.boldItalic),
     cjkAutolinkBoundary: isOptedIn(options?.cjkAutolinkBoundary),
+    cjkEmphasis: isOptedIn(options?.cjkEmphasis),
     inlineCode: isEnabled(options?.inlineCode),
     inlineMath: isOptedIn(options?.inlineKatex),
     italic: isEnabled(options?.italic),

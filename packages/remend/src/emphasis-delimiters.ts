@@ -78,31 +78,42 @@ const punctuationPattern = /[\p{P}\p{S}]/u;
 const isPunctuationChar = (char: string): boolean =>
   char !== "" && punctuationPattern.test(char);
 
+// The characters remark-cjk-friendly counts as CJK: wide, fullwidth and
+// halfwidth ones except emoji, all of Hangul, and ideographic variation
+// selectors
+const cjkPattern =
+  /(?!\p{Emoji_Presentation})[\u1100-\u11ff\u20a9\u2329\u232a\u2630-\u2637\u268a-\u268f\u2e80-\u303e\u3041-\u3247\u3250-\ua4c6\ua960-\ua97c\uac00-\ud7fb\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6b\uff01-\uffee\u{16fe0}-\u{1b2fb}\u{1d300}-\u{1d376}\u{1f200}-\u{1f265}\u{20000}-\u{3fffd}]|[\u{e0100}-\u{e01ef}]/u;
+
 // Flanking per CommonMark, with the stricter underscore rules: a run that
 // flanks on both sides opens only after punctuation and closes only before
 // punctuation, so word-internal runs (snake__case) can't open or close.
 // Tildes follow the asterisk rules, and a tilde run longer than 2 is inert.
-const applyFlanking = (run: DelimiterRun): void => {
+// With `cjkEmphasis`, CJK punctuation counts as a letter and other punctuation
+// flanks beside CJK text, which has no spaces to do it, as remark-cjk-friendly
+// has it: both runs in 这是**“重点”**内容 flank on both sides.
+const applyFlanking = (run: DelimiterRun, cjkEmphasis: boolean): void => {
   const { marker, nextChar, prevChar } = run;
+  const isCjk = (char: string): boolean => cjkEmphasis && cjkPattern.test(char);
+  const isPunctuation = (char: string): boolean =>
+    isPunctuationChar(char) && !isCjk(char);
+  const isBoundary = (char: string): boolean =>
+    isWhitespaceOrEdge(char) || isPunctuationChar(char) || isCjk(char);
   // micromark treats every attention marker (* _ ~) as flanking punctuation,
-  // so an asterisk or underscore run beside one can open or close that side
+  // so an asterisk or underscore run beside one can open or close that side.
+  // remark-cjk-friendly does so only for a tilde.
   const besideMarker = (char: string): boolean =>
-    marker !== "~" && MARKERS.includes(char);
+    marker !== "~" && (cjkEmphasis ? char === "~" : MARKERS.includes(char));
   const leftFlanking =
     besideMarker(nextChar) ||
     !(
       isWhitespaceOrEdge(nextChar) ||
-      (isPunctuationChar(nextChar) &&
-        !isWhitespaceOrEdge(prevChar) &&
-        !isPunctuationChar(prevChar))
+      (isPunctuation(nextChar) && !isBoundary(prevChar))
     );
   const rightFlanking =
     besideMarker(prevChar) ||
     !(
       isWhitespaceOrEdge(prevChar) ||
-      (isPunctuationChar(prevChar) &&
-        !isWhitespaceOrEdge(nextChar) &&
-        !isPunctuationChar(nextChar))
+      (isPunctuation(prevChar) && !isBoundary(nextChar))
     );
   if (marker === "_") {
     run.canClose =
@@ -122,7 +133,8 @@ const createRun = (
   length: number,
   prevChar: string,
   nextChar: string,
-  scope: number
+  scope: number,
+  cjkEmphasis: boolean
 ): DelimiterRun => {
   const run = {
     canClose: false,
@@ -138,7 +150,7 @@ const createRun = (
     prevChar,
     scope,
   };
-  applyFlanking(run);
+  applyFlanking(run, cjkEmphasis);
   return run;
 };
 
@@ -255,7 +267,8 @@ const collectDelimiterRuns = (
   scan: TextScan,
   from: number,
   inlineMath: boolean,
-  cjkAutolinkBoundary: boolean
+  cjkAutolinkBoundary: boolean,
+  cjkEmphasis: boolean
 ): DelimiterRun[] => {
   const { text } = scan;
   const runs: DelimiterRun[] = [];
@@ -296,7 +309,8 @@ const collectDelimiterRuns = (
           end - start,
           escaped ? marker : charBefore(text, i),
           charAt(text, end),
-          scopeAt(labels, start, scope, activeLabels)
+          scopeAt(labels, start, scope, activeLabels),
+          cjkEmphasis
         )
       );
     }
@@ -510,12 +524,14 @@ const matchRuns = (runs: DelimiterRun[]): DelimiterMatch => {
  */
 /**
  * Matches the runs of the text's last block, where `inlineMath` decides if a
- * lone `$` opens math and `cjkAutolinkBoundary` if CJK punctuation ends a URL
+ * lone `$` opens math, `cjkAutolinkBoundary` if CJK punctuation ends a URL and
+ * `cjkEmphasis` if markers flank beside CJK text
  */
 export const matchDelimiterRuns = (
   text: string,
   inlineMath: boolean,
-  cjkAutolinkBoundary = false
+  cjkAutolinkBoundary = false,
+  cjkEmphasis = false
 ): DelimiterMatch => {
   const scan = getScan(text);
   return matchRuns(
@@ -523,7 +539,8 @@ export const matchDelimiterRuns = (
       scan,
       findInlineBlockStart(scan),
       inlineMath,
-      cjkAutolinkBoundary
+      cjkAutolinkBoundary,
+      cjkEmphasis
     )
   );
 };
@@ -531,6 +548,7 @@ export const matchDelimiterRuns = (
 /** The authored text's runs, reused to match each candidate heal */
 export interface HealBase {
   cjkAutolinkBoundary: boolean;
+  cjkEmphasis: boolean;
   inlineMath: boolean;
   insertAt: number;
   runs: readonly DelimiterRun[];
@@ -543,15 +561,23 @@ export const prepareHeal = (
   text: string,
   insertAt: number,
   inlineMath: boolean,
-  cjkAutolinkBoundary = false
+  cjkAutolinkBoundary = false,
+  cjkEmphasis = false
 ): HealBase => {
   const scan = getScan(text);
   const from = findInlineBlockStart(scan);
   return {
     cjkAutolinkBoundary,
+    cjkEmphasis,
     inlineMath,
     insertAt,
-    runs: collectDelimiterRuns(scan, from, inlineMath, cjkAutolinkBoundary),
+    runs: collectDelimiterRuns(
+      scan,
+      from,
+      inlineMath,
+      cjkAutolinkBoundary,
+      cjkEmphasis
+    ),
     // Past a trailing blank line the closers would start a block of their
     // own, and inside a tag, math or a fence their markers aren't collected
     slow:
@@ -576,7 +602,8 @@ export const matchHealed = (
     return matchDelimiterRuns(
       insertClosers(base, closers),
       base.inlineMath,
-      base.cjkAutolinkBoundary
+      base.cjkAutolinkBoundary,
+      base.cjkEmphasis
     );
   }
   const { insertAt, text } = base;
@@ -600,7 +627,7 @@ export const matchHealed = (
     last.length += start;
     last.count = last.length;
     last.nextChar = charAfter(start);
-    applyFlanking(last);
+    applyFlanking(last, base.cjkEmphasis);
   }
 
   while (start < closers.length) {
@@ -615,7 +642,8 @@ export const matchHealed = (
         end - start,
         start === 0 ? charBefore(text, insertAt) : closers[start - 1],
         charAfter(end),
-        -1
+        -1,
+        base.cjkEmphasis
       )
     );
     start = end;
