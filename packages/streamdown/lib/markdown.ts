@@ -11,6 +11,7 @@ import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { hasRawHtmlPlugin } from "./raw-html-plugins";
 import { remarkEscapeHtml } from "./remark/escape-html";
+import { parseStreamingTable } from "./streaming-table";
 
 export interface ExtraProps {
   node?: Element | undefined;
@@ -56,6 +57,11 @@ export interface Options {
   unwrapDisallowed?: boolean | undefined;
   urlTransform?: UrlTransform | undefined;
 }
+
+export type MarkdownProps = Options & {
+  /** Every plugin treats table rows on their own, so finished rows can be kept. */
+  reuseRows?: boolean | undefined;
+};
 
 // Stable references for common cases
 const EMPTY_PLUGINS: PluggableList = [];
@@ -228,11 +234,17 @@ class ProcessorCache {
 // Global processor cache instance
 const processorCache = new ProcessorCache();
 
-export const Markdown = (options: Readonly<Options>) => {
+export const Markdown = ({ reuseRows, ...options }: MarkdownProps) => {
   const processor = getCachedProcessor(options);
   const content = options.children || "";
-  // biome-ignore lint/suspicious/noExplicitAny: runSync return type varies with processor configuration
-  const tree = processor.runSync(processor.parse(content), content) as any;
+  const parse = (markdown: string): Root =>
+    processor.runSync(processor.parse(markdown), markdown);
+  // Filtering edits the tree, so rows from an earlier update cannot go through
+  // it again.
+  const tree =
+    reuseRows && !hasFiltering(options)
+      ? parseStreamingTable(content, processor, parse)
+      : parse(content);
   return post(tree, options);
 };
 
@@ -326,6 +338,15 @@ const shouldRemoveElement = (
   return remove;
 };
 
+const hasFiltering = (options: Readonly<Options>): boolean =>
+  !!(
+    options.allowElement ||
+    options.allowedElements ||
+    options.disallowedElements ||
+    options.skipHtml ||
+    options.urlTransform
+  );
+
 const post = (tree: Nodes, options: Readonly<Options>): ReactElement => {
   const {
     allowElement,
@@ -336,14 +357,7 @@ const post = (tree: Nodes, options: Readonly<Options>): ReactElement => {
     urlTransform,
   } = options;
 
-  const hasFiltering =
-    allowElement ||
-    allowedElements ||
-    disallowedElements ||
-    skipHtml ||
-    urlTransform;
-
-  if (hasFiltering) {
+  if (hasFiltering(options)) {
     const transform = urlTransform || defaultUrlTransform;
 
     visit(tree as Root, (node, index, parent) => {
