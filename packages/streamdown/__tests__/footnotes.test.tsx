@@ -364,6 +364,9 @@ Some text after.
       "# Triple backticks inside HTML comment\n\n<!--\n```\n-->\n\nReal[^1].\n\n[^1]: Note.\n",
       "# Triple backticks inside pre HTML block\n\n<pre>\n```\n</pre>\n\nReal[^1].\n\n[^1]: Note.\n",
       "# Triple backticks inside div HTML block\n\n<div>\n```\n</div>\n\nReal[^1].\n\n[^1]: Note.\n",
+      "# Triple backticks inside standalone span HTML block\n\n<span>\n```\n</span>\n\nReal[^1].\n\n[^1]: Note.\n",
+      '# Triple backticks inside standalone custom HTML block\n\n<ai-thinking data-x=">">\n```\n</ai-thinking>\n\nReal[^1].\n\n[^1]: Note.\n',
+      "# Inline span with footnote\n\n<span>Real[^1].</span>\n\n[^1]: Note.\n",
     ];
 
     for (const markdown of cases) {

@@ -47,6 +47,9 @@ interface FootnoteMemo {
   checkpoint: FootnoteCheckpoint;
   def: boolean;
   input: string;
+  openParaLastTick: number;
+  openParaListIndent: number;
+  openParaUnmatched: boolean;
   prefix: string;
   ref: boolean;
 }
@@ -274,9 +277,6 @@ const matchFenceRun = (
 };
 
 const atxHeadingPattern = /^#{1,6}(?:[ \t]|$)/;
-const setextUnderlinePattern = /^(?:=+|-+)[ \t]*$/;
-const thematicBreakPattern =
-  /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const listMarkerPattern = /^(?:[-+*]|(\d{1,9})[.)])(?:[ \t]+|$)/;
 const htmlTagPattern = /^<(\/?)([a-z][a-z0-9]{0,11})(?:[ \t>]|(\/)>|$)/i;
 const htmlRawBlockTags = new Set(["pre", "script", "style", "textarea"]);
@@ -292,11 +292,34 @@ const isBlockBreakLine = (
   end: number,
   inParagraph: boolean
 ): boolean => {
-  const seg = text.slice(pos, end);
-  return (
-    (inParagraph && setextUnderlinePattern.test(seg)) ||
-    thematicBreakPattern.test(seg)
-  );
+  const ch = text.charCodeAt(pos);
+  if (ch === 61 && inParagraph) {
+    let i = pos + 1;
+    while (i < end && text.charCodeAt(i) === 61) {
+      i += 1;
+    }
+    return isSpacesOnly(text, i, end);
+  }
+  if (ch !== 45 && ch !== 42 && ch !== 95) {
+    return false;
+  }
+  let count = 0;
+  let sawSpace = false;
+  let splitBySpace = false;
+  for (let i = pos; i < end; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === ch) {
+      if (sawSpace) {
+        splitBySpace = true;
+      }
+      count += 1;
+    } else if (c === 32 || c === 9) {
+      sawSpace = true;
+    } else {
+      return false;
+    }
+  }
+  return count >= 3 || (inParagraph && ch === 45 && !splitBySpace);
 };
 
 const matchListMarkerLen = (
@@ -319,9 +342,94 @@ const matchListMarkerLen = (
   return len;
 };
 
-// Matches CommonMark Section 4.6 HTML block types 1-6 and returns the closing
+const isHtmlTagNameChar = (c: number): boolean =>
+  (c >= 65 && c <= 90) ||
+  (c >= 97 && c <= 122) ||
+  (c >= 48 && c <= 57) ||
+  c === 45;
+
+const isStandaloneOpenTagTail = (
+  text: string,
+  start: number,
+  end: number
+): boolean => {
+  const boundary = text.charCodeAt(start);
+  if (boundary !== 32 && boundary !== 9 && boundary !== 47 && boundary !== 62) {
+    return false;
+  }
+  let quote = 0;
+  for (let i = start; i < end; i += 1) {
+    const c = text.charCodeAt(i);
+    if (quote !== 0) {
+      if (c === quote) {
+        quote = 0;
+      }
+      continue;
+    }
+    if (c === 34 || c === 39) {
+      quote = c;
+    } else if (c === 60) {
+      return false;
+    } else if (c === 62) {
+      return isSpacesOnly(text, i + 1, end);
+    }
+  }
+  return false;
+};
+
+// CommonMark Section 4.6 Type 7: a complete open or close HTML tag alone on a
+// line (followed only by spaces/tabs), which cannot interrupt a paragraph.
+const isStandaloneHtmlTag = (
+  text: string,
+  pos: number,
+  end: number
+): boolean => {
+  if (pos + 2 >= end || text.charCodeAt(pos) !== 60) {
+    return false;
+  }
+  const closing = text.charCodeAt(pos + 1) === 47;
+  let i = closing ? pos + 2 : pos + 1;
+  const first = i < end ? text.charCodeAt(i) : 0;
+  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122))) {
+    return false;
+  }
+  i += 1;
+  while (i < end && isHtmlTagNameChar(text.charCodeAt(i))) {
+    i += 1;
+  }
+  if (i >= end) {
+    return false;
+  }
+  if (!closing) {
+    return isStandaloneOpenTagTail(text, i, end);
+  }
+  while (i < end && (text.charCodeAt(i) === 32 || text.charCodeAt(i) === 9)) {
+    i += 1;
+  }
+  return i < end && text.charCodeAt(i) === 62 && isSpacesOnly(text, i + 1, end);
+};
+
+const matchBangHtmlEnd = (text: string, pos: number, end: number): string => {
+  if (text.startsWith("<!--", pos)) {
+    return "-->";
+  }
+  if (text.startsWith("<![CDATA[", pos)) {
+    return "]]>";
+  }
+  const third = pos + 2 < end ? text.charCodeAt(pos + 2) : 0;
+  return (third >= 65 && third <= 90) || (third >= 97 && third <= 122)
+    ? ">"
+    : "";
+};
+
+// Matches CommonMark Section 4.6 HTML block types 1-7 and returns the closing
 // delimiter ("-->", "?>", ">", "]]>", "</pre>", etc., or "\n" for blank line).
-const matchHtmlBlockEnd = (text: string, pos: number, end: number): string => {
+const matchHtmlBlockEnd = (
+  text: string,
+  pos: number,
+  end: number,
+  inParagraph: boolean
+): string => {
   if (pos + 1 >= end || text.charCodeAt(pos) !== 60) {
     return "";
   }
@@ -330,26 +438,19 @@ const matchHtmlBlockEnd = (text: string, pos: number, end: number): string => {
     return "?>";
   }
   if (next === 33) {
-    if (text.startsWith("<!--", pos)) {
-      return "-->";
-    }
-    if (text.startsWith("<![CDATA[", pos)) {
-      return "]]>";
-    }
-    const third = pos + 2 < end ? text.charCodeAt(pos + 2) : 0;
-    return (third >= 65 && third <= 90) || (third >= 97 && third <= 122)
-      ? ">"
-      : "";
+    return matchBangHtmlEnd(text, pos, end);
   }
   const match = htmlTagPattern.exec(text.slice(pos, Math.min(end, pos + 18)));
-  if (!match) {
-    return "";
+  if (match) {
+    const tag = match[2].toLowerCase();
+    if (!(match[1] || match[3]) && htmlRawBlockTags.has(tag)) {
+      return `</${tag}>`;
+    }
+    if (htmlBlockTags.has(tag)) {
+      return "\n";
+    }
   }
-  const tag = match[2].toLowerCase();
-  if (!(match[1] || match[3]) && htmlRawBlockTags.has(tag)) {
-    return `</${tag}>`;
-  }
-  return htmlBlockTags.has(tag) ? "\n" : "";
+  return !inParagraph && isStandaloneHtmlTag(text, pos, end) ? "\n" : "";
 };
 
 const lineClosesHtmlBlock = (
@@ -434,7 +535,7 @@ const openFenceOrHeading = (
   endBlock: () => void,
   s: FootnoteCheckpoint
 ): boolean => {
-  const htmlEnd = matchHtmlBlockEnd(input, pos, lineEnd);
+  const htmlEnd = matchHtmlBlockEnd(input, pos, lineEnd, s.inParagraph);
   if (htmlEnd !== "") {
     endBlock();
     const closesSameLine =
@@ -606,10 +707,49 @@ const isMidLineStart = (
   input.charCodeAt(lineStart - 1) !== 10 &&
   input.charCodeAt(lineStart - 1) !== 13;
 
+const stepMidLine = (
+  input: string,
+  lineStart: number,
+  lineEnd: number,
+  s: FootnoteCheckpoint
+): boolean => {
+  if (s.html !== null && s.html.end !== "\n") {
+    if (lineClosesHtmlBlock(input, lineStart, lineEnd, s.html.end)) {
+      s.html = null;
+      s.inParagraph = false;
+    }
+    return true;
+  }
+  return false;
+};
+
+const advanceBlockCheckpoint = (
+  s: FootnoteCheckpoint,
+  committable: boolean,
+  lineStart: number,
+  lineEnd: number,
+  next: number,
+  checkpoint: FootnoteCheckpoint
+): FootnoteCheckpoint => {
+  if (committable) {
+    return { ...s, offset: next };
+  }
+  if (s.html !== null && s.html.end !== "\n" && lineEnd - lineStart > 512) {
+    return { ...s, offset: lineEnd - s.html.end.length };
+  }
+  return checkpoint;
+};
+
 const scanFootnoteLines = (
   input: string,
   start: FootnoteCheckpoint
-): { checkpoint: FootnoteCheckpoint; def: boolean; ref: boolean } => {
+): {
+  checkpoint: FootnoteCheckpoint;
+  def: boolean;
+  openParaListIndent: number;
+  openParaUnmatched: boolean;
+  ref: boolean;
+} => {
   const nextLine = createLineScanner(input, start.offset);
   const s: FootnoteCheckpoint = { ...start };
   let checkpoint = start;
@@ -629,13 +769,19 @@ const scanFootnoteLines = (
     const lineStart = cursor;
     const { committable, lineEnd, next } = nextLine(lineStart);
     cursor = next;
-    const blockDone =
-      !isMidLineStart(input, lineStart, start.offset) &&
-      stepFootnoteLine(input, lineStart, lineEnd, s, flush);
+    const midLine = isMidLineStart(input, lineStart, start.offset);
+    const blockDone = midLine
+      ? stepMidLine(input, lineStart, lineEnd, s)
+      : stepFootnoteLine(input, lineStart, lineEnd, s, flush);
     if (blockDone) {
-      if (committable) {
-        checkpoint = { ...s, offset: next };
-      }
+      checkpoint = advanceBlockCheckpoint(
+        s,
+        committable,
+        lineStart,
+        lineEnd,
+        next,
+        checkpoint
+      );
       continue;
     }
     if (paraStart === -1) {
@@ -658,15 +804,162 @@ const scanFootnoteLines = (
     }
   }
 
+  let openParaUnmatched = false;
   if (paraStart !== -1) {
     checkpoint = midLineCheckpoint(input, paraStart, paraEnd, s, checkpoint);
-    scanInlineForFootnotes(input, paraStart, paraEnd, s);
+    openParaUnmatched = scanInlineForFootnotes(input, paraStart, paraEnd, s);
   }
-  return { checkpoint, def: s.def, ref: s.ref };
+  return {
+    checkpoint,
+    def: s.def,
+    openParaListIndent: s.listIndent,
+    openParaUnmatched,
+    ref: s.ref,
+  };
+};
+
+const finishOpenParaMemo = (
+  prev: FootnoteMemo,
+  markdown: string,
+  scanFrom: number
+): { hasDefinition: boolean; hasReference: boolean; resumedFrom: number } => {
+  const flags = { def: prev.def, ref: prev.ref };
+  scanProseForFootnotes(markdown, scanFrom, markdown.length, flags);
+  const prefix =
+    prev.checkpoint.offset > 0 ? markdown.slice(0, prev.checkpoint.offset) : "";
+  footnoteMemo = {
+    checkpoint: prev.checkpoint,
+    def: flags.def,
+    input: markdown,
+    openParaLastTick: prev.openParaLastTick,
+    openParaListIndent: prev.openParaListIndent,
+    openParaUnmatched: true,
+    prefix,
+    ref: flags.ref,
+  };
+  return {
+    hasDefinition: flags.def,
+    hasReference: flags.ref,
+    resumedFrom: scanFrom,
+  };
+};
+
+const findFirstBreakAfter = (text: string, from: number): number => {
+  const nl = text.indexOf("\n", from);
+  const cr = text.indexOf("\r", from);
+  if (nl !== -1 && (cr === -1 || nl < cr)) {
+    return nl + 1;
+  }
+  if (cr === -1) {
+    return -1;
+  }
+  return cr + 1 < text.length && text.charCodeAt(cr + 1) === 10
+    ? cr + 2
+    : cr + 1;
+};
+
+// Fast path when streaming appends non-backtick text to an open paragraph with
+// an unmatched backtick: checks only the new tail lines instead of rescanning
+// the whole paragraph from paraStart.
+const tryExtendOpenPara = (
+  prev: FootnoteMemo,
+  markdown: string
+): {
+  hasDefinition: boolean;
+  hasReference: boolean;
+  resumedFrom: number;
+} | null => {
+  const prevLen = prev.input.length;
+  if (
+    !prev.openParaUnmatched ||
+    markdown.length <= prevLen ||
+    markdown.slice(0, prevLen) !== prev.input ||
+    markdown.indexOf("`", prevLen) !== -1 ||
+    (prev.ref &&
+      prev.input.charCodeAt(prevLen - 1) === 93 &&
+      markdown.charCodeAt(prevLen) === 58)
+  ) {
+    return null;
+  }
+  const scanFrom = Math.max(
+    prev.checkpoint.offset,
+    prev.openParaLastTick + 1,
+    prevLen - 205
+  );
+  const lastNl = Math.max(
+    prev.input.lastIndexOf("\n"),
+    prev.input.lastIndexOf("\r")
+  );
+  let lineCursor = Math.max(prev.checkpoint.offset, lastNl + 1);
+  if (lineCursor === prev.checkpoint.offset) {
+    lineCursor = findFirstBreakAfter(markdown, prevLen);
+    if (lineCursor === -1) {
+      return finishOpenParaMemo(prev, markdown, scanFrom);
+    }
+  }
+
+  const nextLine = createLineScanner(markdown, lineCursor);
+  const probe: FootnoteCheckpoint = {
+    def: prev.def,
+    fence: null,
+    html: null,
+    inParagraph: true,
+    listIndent: prev.openParaListIndent,
+    offset: lineCursor,
+    ref: prev.ref,
+  };
+  const noop = (): void => undefined;
+  let breakAt = -1;
+  for (let c = lineCursor; c < markdown.length; ) {
+    const { committable, lineEnd, next } = nextLine(c);
+    if (stepBlockLine(markdown, c, lineEnd, probe, noop)) {
+      if (!committable) {
+        return null;
+      }
+      breakAt = c;
+      break;
+    }
+    c = next;
+  }
+
+  if (breakAt === -1) {
+    return finishOpenParaMemo(prev, markdown, scanFrom);
+  }
+
+  // Paragraph ended: unmatched backtick is now permanently literal.
+  const flags = { def: prev.def, ref: prev.ref };
+  scanProseForFootnotes(markdown, scanFrom, breakAt, flags);
+  const res = scanFootnoteLines(markdown, {
+    def: flags.def,
+    fence: null,
+    html: null,
+    inParagraph: true,
+    listIndent: prev.openParaListIndent,
+    offset: breakAt,
+    ref: flags.ref,
+  });
+  const prefix =
+    res.checkpoint.offset > 0 ? markdown.slice(0, res.checkpoint.offset) : "";
+  footnoteMemo = {
+    checkpoint: res.checkpoint,
+    def: res.def,
+    input: markdown,
+    openParaLastTick: res.openParaUnmatched ? markdown.lastIndexOf("`") : -1,
+    openParaListIndent: res.openParaListIndent,
+    openParaUnmatched: res.openParaUnmatched,
+    prefix,
+    ref: res.ref,
+  };
+  return {
+    hasDefinition: res.def,
+    hasReference: res.ref,
+    resumedFrom: scanFrom,
+  };
 };
 
 // Fast path when the input contains no "[^" at all: remember the prefix already
-// checked so streaming chunks only inspect the new tail (zero-copy slice).
+// checked so streaming chunks only inspect the new tail (zero-copy slice from
+// the current input, never pinning an older larger string).
 const checkNoFootnoteBracket = (input: string): number => {
   const prev = noBracketMemo;
   const resumed =
@@ -680,26 +973,15 @@ const checkNoFootnoteBracket = (input: string): number => {
     return -1;
   }
   const nl = input.lastIndexOf("\n");
-  let offset = 0;
-  if (nl > 0) {
-    offset = nl + 1;
-  } else if (input.length > 64) {
-    offset = input.length - 64;
-  }
-  let prefix = "";
-  if (offset > 0) {
-    prefix =
-      resumed && prev !== null && offset === prev.offset
-        ? prev.prefix
-        : input.slice(0, offset);
-  }
+  const offset = Math.max(0, nl > 0 ? nl + 1 : 0, input.length - 64);
+  const prefix = offset > 0 ? input.slice(0, offset) : "";
   noBracketMemo = { input, offset, prefix };
   return from;
 };
 
-// Incremental, non-recursive, regex-free code-aware footnote scan. Commits
-// checkpoints at completed lines (and mid-line on very long lines) so streaming
-// updates scan only the new tail with strict O(n) worst-case bounds.
+// Incremental, non-recursive code-aware footnote scan. Commits checkpoints at
+// completed lines (and mid-line on very long lines) so streaming updates scan
+// only the new tail with strict O(n) worst-case bounds.
 export const scanFootnotes = (
   markdown: string
 ): { hasDefinition: boolean; hasReference: boolean; resumedFrom: number } => {
@@ -717,6 +999,13 @@ export const scanFootnotes = (
       hasReference: prev.ref,
       resumedFrom: markdown.length,
     };
+  }
+  if (prev !== null) {
+    const extended = tryExtendOpenPara(prev, markdown);
+    if (extended !== null) {
+      noBracketMemo = null;
+      return extended;
+    }
   }
   const resumed =
     prev !== null &&
@@ -737,11 +1026,15 @@ export const scanFootnotes = (
   noBracketMemo = null;
   const start = resumed ? prev.checkpoint : emptyFootnoteCheckpoint;
   if (start.ref && start.def) {
+    const prefix = start.offset > 0 ? markdown.slice(0, start.offset) : "";
     footnoteMemo = {
       checkpoint: start,
       def: true,
       input: markdown,
-      prefix: prev?.prefix ?? "",
+      openParaLastTick: -1,
+      openParaListIndent: 0,
+      openParaUnmatched: false,
+      prefix,
       ref: true,
     };
     return {
@@ -751,16 +1044,24 @@ export const scanFootnotes = (
     };
   }
 
-  const { checkpoint, def, ref } = scanFootnoteLines(markdown, start);
-  let prefix = "";
-  if (checkpoint.offset > 0) {
-    prefix =
-      resumed && prev !== null && checkpoint.offset === prev.checkpoint.offset
-        ? prev.prefix
-        : markdown.slice(0, checkpoint.offset);
-  }
-  footnoteMemo = { checkpoint, def, input: markdown, prefix, ref };
-  return { hasDefinition: def, hasReference: ref, resumedFrom: start.offset };
+  const res = scanFootnoteLines(markdown, start);
+  const prefix =
+    res.checkpoint.offset > 0 ? markdown.slice(0, res.checkpoint.offset) : "";
+  footnoteMemo = {
+    checkpoint: res.checkpoint,
+    def: res.def,
+    input: markdown,
+    openParaLastTick: res.openParaUnmatched ? markdown.lastIndexOf("`") : -1,
+    openParaListIndent: res.openParaListIndent,
+    openParaUnmatched: res.openParaUnmatched,
+    prefix,
+    ref: res.ref,
+  };
+  return {
+    hasDefinition: res.def,
+    hasReference: res.ref,
+    resumedFrom: start.offset,
+  };
 };
 
 export const hasFootnoteReference = (input: string): boolean =>

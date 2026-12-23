@@ -381,5 +381,41 @@ describe("incremental footnote and link-definition checks", () => {
     const mixedStart = performance.now();
     expect(scanFootnotes(mixedLineEndings).hasReference).toBe(true);
     expect(performance.now() - mixedStart).toBeLessThan(100);
+
+    // Streamed unmatched backtick across 600 lines stays incremental (no O(n^2) rescan).
+    const streamedUnmatched = `Use \`[^1]\` and \`open\n${"plain streaming line without backticks or blank lines\n".repeat(600)}`;
+    scanFootnotes("unrelated reset document\n");
+    let maxUnmatchedTail = 0;
+    for (let i = 54; i <= streamedUnmatched.length; i += 54) {
+      const chunkRes = scanFootnotes(streamedUnmatched.slice(0, i));
+      if (i > 400) {
+        maxUnmatchedTail = Math.max(maxUnmatchedTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxUnmatchedTail).toBeLessThan(400);
+
+    // Streamed long single line after an early newline stays bounded in no-bracket fast path.
+    const longLineNoBracket = `a\n${"x".repeat(20_000)}`;
+    scanFootnotes("unrelated reset document\n");
+    let maxNoBracketTail = 0;
+    for (let i = 100; i <= longLineNoBracket.length; i += 100) {
+      const chunkRes = scanFootnotes(longLineNoBracket.slice(0, i));
+      if (i > 400) {
+        maxNoBracketTail = Math.max(maxNoBracketTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxNoBracketTail).toBeLessThan(300);
+
+    // Streamed long single line inside an unclosed <pre> block checkpoints mid-line.
+    const longPreLine = `Use \`[^1]\`.\n\n<pre>\n${"X".repeat(20_000)}`;
+    scanFootnotes("unrelated reset document\n");
+    let maxPreTail = 0;
+    for (let i = 100; i <= longPreLine.length; i += 100) {
+      const chunkRes = scanFootnotes(longPreLine.slice(0, i));
+      if (i > 800) {
+        maxPreTail = Math.max(maxPreTail, i - chunkRes.resumedFrom);
+      }
+    }
+    expect(maxPreTail).toBeLessThan(800);
   });
 });
