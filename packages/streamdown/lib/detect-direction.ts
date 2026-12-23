@@ -54,6 +54,51 @@ export const stripFencedCode = (text: string): string => {
   return result + text.slice(cursor);
 };
 
+const BACKTICK_RUN = /`+/g;
+
+// An escaped opening backtick is literal. Inside a span backslashes are
+// ordinary code, so a closing run always counts at its full width.
+const isEscaped = (text: string, index: number) => {
+  let start = index;
+  while (text[start - 1] === "\\") {
+    start -= 1;
+  }
+  return (index - start) % 2 === 1;
+};
+
+// Remember the last run of each width so an unmatched opener can be skipped
+// without searching the remaining text again. Both passes are linear.
+const stripInlineCode = (text: string): string => {
+  if (!text.includes("`")) {
+    return text;
+  }
+  const last = new Map<number, number>();
+  for (const run of text.matchAll(BACKTICK_RUN)) {
+    last.set(run[0].length, run.index);
+  }
+
+  let result = "";
+  let cursor = 0;
+  let width = 0;
+  for (const run of text.matchAll(BACKTICK_RUN)) {
+    const size = run[0].length;
+    if (width > 0) {
+      if (size === width) {
+        cursor = run.index + size;
+        width = 0;
+      }
+      continue;
+    }
+    const escaped = Number(isEscaped(text, run.index));
+    const opening = size - escaped;
+    if ((last.get(opening) ?? -1) > run.index) {
+      result += text.slice(cursor, run.index + escaped);
+      width = opening;
+    }
+  }
+  return result + text.slice(cursor);
+};
+
 /**
  * Remove closed HTML comments, including `<!---->` placeholders. Written as a
  * forward scan because a regex rescans the rest of the text at every unclosed
@@ -90,7 +135,10 @@ const stripHtmlComments = (text: string): string => {
  * @returns "rtl" if RTL strong characters are the majority, "ltr" otherwise
  */
 const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
-  const withoutCode = stripFencedCode(text).replace(/`[^`]*`/g, "");
+  // A single line has no closing fence. Preserve full inline delimiter runs.
+  const withoutCode = stripInlineCode(
+    text.includes("\n") || text.includes("\r") ? stripFencedCode(text) : text
+  );
   const stripped = stripHtmlComments(withoutCode)
     .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s(?:"[^"]*"|'[^']*'|[^"'<>])*)?>/g, "") // HTML / custom tags
     .replace(/^#{1,6}\s+/gm, "") // headings

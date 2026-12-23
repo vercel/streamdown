@@ -195,6 +195,26 @@ describe("detectStreamingTextDirection", () => {
   });
 });
 
+describe.each([
+  detectTextDirection,
+  detectStreamingTextDirection,
+])("%s inline code", (detect) => {
+  it("ignores code delimited by matching backtick runs", () => {
+    expect(detect("``identifier`` مرحبا")).toBe("rtl");
+    expect(detect("``identifier`x`` مرحبا")).toBe("rtl");
+    expect(detect("``معرفطويلجدا`` hello")).toBe("ltr");
+    expect(detect("``identifier\nmore`` مرحبا")).toBe("rtl");
+    expect(detect("````identifier```more```` مرحبا")).toBe("rtl");
+  });
+
+  it("keeps text after unmatched runs and skips later complete spans", () => {
+    expect(detect("``identifier` مرحبا")).toBe("ltr");
+    expect(detect("`identifier`` مرحبا")).toBe("ltr");
+    expect(detect("`` `identifier` مرحبا")).toBe("rtl");
+    expect(detect("\\`identifier` مرحبا")).toBe("ltr");
+  });
+});
+
 describe("stripFencedCode", () => {
   // The regex this replaced (CodeQL js/polynomial-redos). Kept as the
   // reference behavior.
