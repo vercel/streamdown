@@ -44,6 +44,7 @@ import {
   type Components,
   type ExtraProps,
   Markdown,
+  type MarkdownProps,
   type Options,
 } from "./markdown";
 import { getUrlPolicy, getUrlPolicyKey } from "./mermaid/harden";
@@ -475,7 +476,7 @@ const serializeLanguages = (languages?: string[]): string =>
 const parseLanguages = (key: string): string[] | undefined =>
   key ? JSON.parse(key) : undefined;
 
-export type BlockProps = Options & {
+export type BlockProps = MarkdownProps & {
   content: string;
   shouldParseIncompleteMarkdown: boolean;
   shouldNormalizeHtmlIndentation: boolean;
@@ -574,7 +575,7 @@ const blockOptions = ({
   isIncomplete: _incomplete,
   animatePlugin: _animate,
   ...props
-}: BlockProps): Options => ({
+}: BlockProps): MarkdownProps => ({
   ...props,
   children:
     typeof content === "string" && shouldNormalizeHtmlIndentation
@@ -1392,6 +1393,11 @@ const useStreamdown = (
       shouldNormalizeHtmlIndentation,
       shouldParseIncompleteMarkdown,
       ...props,
+      // Plugins passed by the app, and the animation, may look across rows.
+      reuseRows:
+        rehypePlugins === defaultRehypePluginsArray &&
+        remarkPlugins === defaultRemarkPluginsArray &&
+        !blockAnimatePlugin,
     };
   };
   // Streaming mode: parse into blocks with memoization and incomplete markdown handling
