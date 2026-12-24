@@ -5,8 +5,8 @@ import {
   type TextScan,
 } from "./scan";
 
-const headingPattern = /^#{1,6}(?:[ \t]|$)/;
-const thematicBreakPattern =
+export const headingPattern = /^#{1,6}(?:[ \t]|$)/;
+export const thematicBreakPattern =
   /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const setextUnderlinePattern = /^(?:=+|-+)[ \t]*$/;
 const emptyItemPattern = /^(?:[*+-]|\d{1,9}[.)])$/;

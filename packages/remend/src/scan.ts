@@ -108,6 +108,9 @@ const skipListMarker = (text: string, start: number): number => {
 export interface ContainerPrefix {
   /** Index of the first character after the markers and indentation */
   contentStart: number;
+  /** Columns between the last block quote marker, or the line start, and the content */
+  indent: number;
+  /** The same columns when they hold a list marker, or 0 */
   listIndent: number;
   quoteDepth: number;
 }
@@ -137,9 +140,11 @@ export const skipContainerPrefix = (
     }
     const afterMarker = i < lineEnd ? skipListMarker(text, i) : -1;
     if (afterMarker === -1) {
+      const indent = i - afterQuotes;
       return {
         contentStart: i,
-        listIndent: startsItem ? i - afterQuotes : 0,
+        indent,
+        listIndent: startsItem ? indent : 0,
         quoteDepth,
       };
     }

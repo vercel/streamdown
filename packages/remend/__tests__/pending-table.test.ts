@@ -32,7 +32,15 @@ describe("pending tables", () => {
     ["> | a | b |\n", "> "],
     ["- | a | b |\n  | -", "- "],
     ["1. Step\n\n   | a | b |\n   | -", "1. Step\n\n   "],
+    ["10. Step\n\n    | a | b |\n    | -", "10. Step\n\n    "],
+    ["10. Step\nmore\n\n    | a | b |\n    | -", "10. Step\nmore\n\n    "],
+    ["10. | a | b |\n    | -", "10. "],
+    ["- a\n  - b\n\n    | a | b |\n    | -", "- a\n  - b\n\n    "],
+    ["> 10. Step\n>\n>     | a | b |\n>     | -", "> 10. Step\n>\n>     "],
     ["| a |\n| - |\n| 1 |\n\n| b", "| a |\n| - |\n| 1 |\n\n"],
+    ["| a |\n| - |\n# Next\n| b |\n| ", "| a |\n| - |\n# Next\n"],
+    ["| a |\n| - |\n---\n| b |\n| ", "| a |\n| - |\n---\n"],
+    ["| a |\n| - |\n* * *\n| b |\n| ", "| a |\n| - |\n* * *\n"],
     ["```\n| a |\n| - |\n```\n| b", "```\n| a |\n| - |\n```\n"],
   ])("keeps what comes before the table in %j", (text, held) => {
     expect(holdPendingTable(text)).toBe(held);
@@ -59,6 +67,11 @@ describe("pending tables", () => {
     "```\n| a | b |",
     "$$\n| a | b |",
     "Text\n\n    | a | b |",
+    "10. Step\n\n        | a | b |",
+    "-     | a | b |",
+    "10. Step\n\nText\n\n    | a | b |",
+    "10. Step\n# Next\n    | a | b |",
+    "* * *\n\n    | a | b |",
   ])("leaves %j alone", (text) => {
     expect(holdPendingTable(text)).toBe(text);
   });
