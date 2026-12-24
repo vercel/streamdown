@@ -149,9 +149,11 @@ export default function SecureChat({ content }) {
       }}
       rehypePlugins={[
         defaultRehypePlugins.raw,
+        defaultRehypePlugins.sanitize,
         [
           harden,
           {
+            defaultOrigin: 'https://trusted.com',
             allowedLinkPrefixes: [
               'https://trusted.com',
               'https://github.com',

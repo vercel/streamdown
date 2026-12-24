@@ -42,6 +42,7 @@ Only allow specific domains:
 
 ```tsx
 [harden, {
+  defaultOrigin: 'https://example.com',
   allowedLinkPrefixes: [
     'https://example.com',
     'https://docs.example.com',
@@ -54,6 +55,7 @@ Only allow specific domains:
 
 ```tsx
 [harden, {
+  defaultOrigin: 'https://example.com',
   allowedImagePrefixes: [
     'https://images.example.com',
     'https://cdn.example.com',
@@ -173,6 +175,7 @@ Strict config for AI-generated content:
     rehypeRaw,
     [rehypeSanitize, {}],
     [harden, {
+      defaultOrigin: 'https://your-domain.com',
       allowedProtocols: ['https', 'mailto'],
       allowedLinkPrefixes: ['https://your-domain.com'],
       allowedImagePrefixes: ['https://your-cdn.com'],
