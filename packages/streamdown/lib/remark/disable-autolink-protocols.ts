@@ -61,7 +61,7 @@ function isDisabledAutolink(
   }
 
   if (protocol === "mailto:") {
-    return node.url === `mailto:${child.value}`;
+    return node.url === child.value || node.url === `mailto:${child.value}`;
   }
 
   // Bare `https://...` (text === url) or `www....` (url === `http://` + text).
