@@ -482,3 +482,16 @@ This option defaults to `false` because a trailing marker is ambiguous. It only
 holds whitespace-delimited inline emphasis openers; it does not buffer arbitrary
 Markdown, links, code fences, or mathematical expressions. When calling `remend`
 directly, turn the option off for the final render.
+
+## Holding pending tables
+
+A table's header row arrives before its delimiter row, and until the delimiter
+row has a cell for every column the rows render as text with raw pipes. Enable
+`remend={{ pendingTables: true }}` and set `isAnimating` to your stream's running
+state to hold those rows until the table can render. Streamdown reveals them when
+`isAnimating` becomes `false`.
+
+This option defaults to `false` because a line that starts with a pipe can also be
+text. That line is held until the next one shows it isn't a table. Tables written
+without a leading pipe are not held. When calling `remend` directly, turn the
+option off for the final render.
