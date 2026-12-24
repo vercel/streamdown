@@ -7,7 +7,7 @@ import { useCn } from "./prefix-context";
 import { useTranslations } from "./translations-context";
 import { save } from "./utils";
 
-const fileExtensionPattern = /\.[^/.]+$/;
+const imageExtensionPattern = /\.(?:avif|gif|jpe?g|png|svg|webp)$/i;
 
 type ImageComponentProps = DetailedHTMLProps<
   ImgHTMLAttributes<HTMLImageElement>,
@@ -116,7 +116,7 @@ export const ImageComponent = ({
         }
 
         const baseName = alt || originalFilename || "image";
-        filename = `${baseName.replace(fileExtensionPattern, "")}.${fileExtension}`;
+        filename = `${baseName.replace(imageExtensionPattern, "")}.${fileExtension}`;
       }
 
       save(filename, blob, blob.type);
