@@ -10,6 +10,7 @@ const rehypePlugins = [
   [
     defaultRehypePlugins.harden[0],
     {
+      defaultOrigin: "https://your-domain.com",
       allowedProtocols: ["https", "mailto"],
       allowedLinkPrefixes: [
         "https://your-domain.com",
