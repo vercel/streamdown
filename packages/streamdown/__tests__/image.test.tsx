@@ -443,6 +443,42 @@ describe("ImageComponent", () => {
     });
   });
 
+  it.each([
+    ["Figure 1. Revenue by region", "Figure 1. Revenue by region.png"],
+    ["Dr. Smith in the lab", "Dr. Smith in the lab.png"],
+    ["Release v1.2", "Release v1.2.png"],
+    ["IMG_0001.JPEG", "IMG_0001.png"],
+    ["Fig. 2.webp", "Fig. 2.png"],
+    ["photo.avif", "photo.png"],
+  ])("should only remove image extensions from alt text %j", async (alt, filename) => {
+    const { save } = await import("../lib/utils");
+    const mockBlob = new Blob(["data"], { type: "image/png" });
+
+    (global.fetch as any).mockResolvedValueOnce({
+      ok: true,
+      blob: async () => mockBlob,
+    });
+
+    const { container } = render(
+      <ImageComponent alt={alt} node={null as any} src="https://example.com/" />
+    );
+
+    const img = container.querySelector('img[data-streamdown="image"]');
+    if (img) {
+      fireEvent.load(img);
+    }
+
+    const button = container.querySelector('button[title="Download image"]');
+    expect(button).toBeTruthy();
+    if (button) {
+      fireEvent.click(button);
+    }
+
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledWith(filename, mockBlob, "image/png");
+    });
+  });
+
   it("should pass through additional props to img element", () => {
     const { container } = render(
       <ImageComponent
