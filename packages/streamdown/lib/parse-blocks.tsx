@@ -4,9 +4,6 @@ import { Lexer, type Token } from "marked";
 // Footnote identifiers must be alphanumeric, underscore, or hyphen (e.g., [^1], [^note], [^my-note])
 // Previously used [^\]\s] which incorrectly matched regex character classes like [^\s...]
 const footnoteDefinitionPattern = /\[\^[\w-]{1,200}\]:/;
-// Allow hyphens / colons so custom tags like <ai-thinking> are tracked across
-// blank-line interruptions (\w alone only matches [A-Za-z0-9_]).
-const openingTagPattern = /<([A-Za-z][\w:-]*)[\s>/]/;
 // Link definitions are stored in the lexer; lexing a stream tail alone does not
 // see definitions from earlier blocks, so duplicate labels can diverge from a
 // full parse. Skip incremental reuse when any are present. GFM allows 0–3
@@ -106,59 +103,51 @@ const voidElements = new Set([
   "wbr",
 ]);
 
-// Cache for tag patterns to avoid recreating RegExp objects
-const openTagPatternCache = new Map<string, RegExp>();
-const closeTagPatternCache = new Map<string, RegExp>();
+// An HTML comment, or a tag as its slash and its name. Names can hold hyphens and
+// colons (custom tags like <ai-thinking>). A comment or tag that is still open
+// at the end of the input runs up to it, so the scan stays linear.
+const htmlTagPattern =
+  /<!--[\s\S]*?(?:-->|$)|<(\/?)([A-Za-z][\w:-]*)(?=[\s>/])[^>]*(?:>|$)/g;
 
-const getOpenTagPattern = (tagName: string): RegExp => {
-  const normalizedTag = tagName.toLowerCase();
-  const cached = openTagPatternCache.get(normalizedTag);
-  if (cached) {
-    return cached;
-  }
-  const pattern = new RegExp(`<${normalizedTag}(?=[\\s>/])[^>]*>`, "gi");
-  openTagPatternCache.set(normalizedTag, pattern);
-  return pattern;
-};
+// The elements that are open after the HTML read so far, outermost first. The
+// number of open elements per name lets a closing tag that matches none of them
+// be ignored without searching the stack.
+class OpenElements {
+  private readonly counts = new Map<string, number>();
+  private readonly stack: string[] = [];
 
-const getCloseTagPattern = (tagName: string): RegExp => {
-  const normalizedTag = tagName.toLowerCase();
-  const cached = closeTagPatternCache.get(normalizedTag);
-  if (cached) {
-    return cached;
+  get isEmpty(): boolean {
+    return this.stack.length === 0;
   }
-  const pattern = new RegExp(`</${normalizedTag}(?=[\\s>])[^>]*>`, "gi");
-  closeTagPatternCache.set(normalizedTag, pattern);
-  return pattern;
-};
 
-// Count non-self-closing open tags in a block
-const countNonSelfClosingOpenTags = (
-  block: string,
-  tagName: string
-): number => {
-  if (voidElements.has(tagName.toLowerCase())) {
-    return 0;
-  }
-  const matches = block.match(getOpenTagPattern(tagName));
-  if (!matches) {
-    return 0;
-  }
-  let count = 0;
-  for (const match of matches) {
-    // Skip self-closing tags like <div />
-    if (!match.trimEnd().endsWith("/>")) {
-      count += 1;
+  read(html: string): void {
+    for (const [tag, slash, name] of html.matchAll(htmlTagPattern)) {
+      if (!(name && tag.endsWith(">"))) {
+        continue;
+      }
+      const tagName = name.toLowerCase();
+      if (slash) {
+        this.close(tagName);
+      } else if (!(voidElements.has(tagName) || tag.endsWith("/>"))) {
+        this.stack.push(tagName);
+        this.counts.set(tagName, (this.counts.get(tagName) ?? 0) + 1);
+      }
     }
   }
-  return count;
-};
 
-// Count closing tags in a block
-const countClosingTags = (block: string, tagName: string): number => {
-  const matches = block.match(getCloseTagPattern(tagName));
-  return matches ? matches.length : 0;
-};
+  // Also closes the elements left open inside the closed one, such as an <li>
+  // without </li>.
+  private close(tagName: string): void {
+    if (!this.counts.get(tagName)) {
+      return;
+    }
+    let closed: string | undefined;
+    while (closed !== tagName) {
+      closed = this.stack.pop() as string;
+      this.counts.set(closed, (this.counts.get(closed) as number) - 1);
+    }
+  }
+}
 
 // Helper function to count $$ occurrences
 const countDoubleDollars = (str: string): number => {
@@ -238,52 +227,28 @@ const copyString = (value: string): string => ` ${value}`.slice(1);
 
 const copyBlocks = (blocks: string[]): string[] => blocks.map(copyString);
 
-// biome-ignore lint/complexity/noExcessiveCognitiveComplexity: "Complex parsing logic that handles multiple markdown edge cases"
 const mergeTokensIntoBlocks = (tokens: Token[]): string[] => {
   // Post-process to merge consecutive blocks that belong together
   const mergedBlocks: string[] = [];
-  const htmlStack: string[] = []; // Track opening HTML tags
+  const openElements = new OpenElements(); // Elements opened by an HTML block
   let previousTokenWasCode = false; // Track if previous non-space token was a code block
 
   for (const token of tokens) {
     const currentBlock = token.raw;
     const mergedBlocksLen = mergedBlocks.length;
 
-    // Check if we're inside an HTML block
-    if (htmlStack.length > 0) {
-      // We're inside an HTML block, merge with the previous block
+    // Inside an HTML block: merge with the previous block until every element
+    // opened by it is closed. Tags in a code block are only text.
+    if (!openElements.isEmpty) {
       mergedBlocks[mergedBlocksLen - 1] += currentBlock;
-
-      // Track nested opening and closing tags of the same type
-      // so that inner closing tags don't prematurely close the outer block
-      const trackedTag = htmlStack.at(-1) as string;
-      const newOpenTags = countNonSelfClosingOpenTags(currentBlock, trackedTag);
-      const newCloseTags = countClosingTags(currentBlock, trackedTag);
-
-      for (let i = 0; i < newOpenTags; i += 1) {
-        htmlStack.push(trackedTag);
-      }
-      for (let i = 0; i < newCloseTags; i += 1) {
-        if (htmlStack.length > 0 && htmlStack.at(-1) === trackedTag) {
-          htmlStack.pop();
-        }
+      if (token.type !== "code") {
+        openElements.read(currentBlock);
       }
       continue;
     }
 
-    // Check if this is an opening HTML block tag
     if (token.type === "html" && token.block) {
-      const openingTagMatch = currentBlock.match(openingTagPattern);
-      if (openingTagMatch) {
-        const tagName = openingTagMatch[1];
-        // Count how many tags remain unclosed within this block
-        const openTags = countNonSelfClosingOpenTags(currentBlock, tagName);
-        const closeTags = countClosingTags(currentBlock, tagName);
-        if (openTags > closeTags) {
-          // There is at least one unmatched opening tag, keep track of it
-          htmlStack.push(tagName);
-        }
-      }
+      openElements.read(currentBlock);
     }
 
     // marked v18 no longer absorbs a block token's trailing blank line(s) into
