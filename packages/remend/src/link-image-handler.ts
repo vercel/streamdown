@@ -2,7 +2,13 @@ import { isInsideCodeBlock } from "./code-block-utils";
 import { findInlineBlockStart } from "./inline-block";
 import { handleIncompleteInlineCode } from "./inline-code-handler";
 import { findLinkClose } from "./link-destination";
-import { getScan, isCompleteSpanAt, isFenceAt, type TextScan } from "./scan";
+import {
+  getScan,
+  inMathAt,
+  isCompleteSpanAt,
+  isFenceAt,
+  type TextScan,
+} from "./scan";
 import { findMatchingOpeningBracket } from "./utils";
 
 export type LinkMode = "protocol" | "text-only";
@@ -218,6 +224,12 @@ const opensCompleteLink = (
   );
 };
 
+// A "[" inside math, such as the interval [0, 1), is TeX and never gets a
+// link closer. Only math opened in the current block counts: a lone $$ in an
+// earlier paragraph must not stop links after it from healing.
+const isMathBracket = (scan: TextScan, i: number, blockStart: number) =>
+  inMathAt(scan, i - 1, false) && !inMathAt(scan, blockStart, false);
+
 // One healing step over the trailing incomplete link or image, if any
 const healTrailingLinkOrImage = (text: string, linkMode: LinkMode): string => {
   // Look for patterns like [text]( or ![text]( at the end of text
@@ -269,7 +281,14 @@ const healTrailingLinkOrImage = (text: string, linkMode: LinkMode): string => {
     }
     const closesHere = isLink && opensCompleteLink(text, i, brackets);
     enclosesLink ||= closesHere;
-    if (!(closesHere || isInsideCodeBlock(text, i))) {
+    // A math bracket still takes part in the bracket matching above
+    if (
+      !(
+        closesHere ||
+        isInsideCodeBlock(text, i) ||
+        isMathBracket(scan, i, blockStart)
+      )
+    ) {
       const result = handleIncompleteText(
         text,
         i,
