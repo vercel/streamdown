@@ -74,6 +74,7 @@ import {
   StreamdownContext,
   type StreamdownContextType,
 } from "./streamdown-context";
+import { renderStreamingList, type StreamingList } from "./streaming-list";
 import {
   defaultTranslations,
   type StreamdownTranslations,
@@ -625,6 +626,7 @@ Block.displayName = "Block";
 interface RenderedBlock {
   elements: ReactNode[];
   end: number;
+  list?: StreamingList | undefined;
   props: BlockProps;
   start: number;
 }
@@ -632,8 +634,15 @@ interface RenderedBlock {
 // Keys from the JSX runtime are local to one Markdown tree. A late reference
 // can join many trees, so key the rendered elements across the whole message.
 // Inter-block whitespace still renders but does not consume a key.
-const renderBlock = (props: BlockProps, start: number): RenderedBlock => {
-  const root = Markdown(blockOptions(props));
+const renderBlock = (
+  props: BlockProps,
+  start: number,
+  reuseList: boolean,
+  previous?: StreamingList
+): RenderedBlock => {
+  const options = blockOptions(props);
+  const result = reuseList ? renderStreamingList(options, previous) : undefined;
+  const root = result?.root ?? Markdown(options);
   let end = start;
   const elements: ReactNode[] = [];
   Children.forEach(
@@ -654,12 +663,18 @@ const renderBlock = (props: BlockProps, start: number): RenderedBlock => {
       );
     }
   );
-  return { props, elements, start, end };
+  return { props, elements, start, end, list: result?.cache };
 };
 
 // Reuse completed source blocks. Publish the cache only after React commits
 // so an interrupted render cannot advance the animation timeline.
-const RenderedBlocks = ({ blocks }: { blocks: BlockProps[] }) => {
+const RenderedBlocks = ({
+  blocks,
+  reuseList,
+}: {
+  blocks: BlockProps[];
+  reuseList: boolean;
+}) => {
   const committed = useRef<RenderedBlock[]>([]);
   let start = 0;
   const current = blocks.map((props, index) => {
@@ -667,7 +682,12 @@ const RenderedBlocks = ({ blocks }: { blocks: BlockProps[] }) => {
     const block =
       previous?.start === start && sameBlockProps(previous.props, props)
         ? previous
-        : renderBlock(props, start);
+        : renderBlock(
+            props,
+            start,
+            reuseList && index === blocks.length - 1,
+            previous?.list
+          );
     start = block.end;
     return block;
   });
@@ -1394,6 +1414,22 @@ const useStreamdown = (
       ...props,
     };
   };
+  // Only the built-in pipeline treats independent list items in isolation.
+  // Custom plugins, animation and element filters need the complete tree.
+  const canReuseList = () =>
+    isAnimating &&
+    !animateText &&
+    !dir &&
+    !plugins?.math &&
+    !plugins?.cjk &&
+    !disableAutolinkProtocols?.length &&
+    !components &&
+    !fallbackComponent &&
+    remarkPlugins === defaultRemarkPluginsArray &&
+    mergedRehypePlugins === defaultRehypePluginsArray &&
+    !props.skipHtml &&
+    sameMarkdownOptions(props, {});
+
   // Streaming mode: parse into blocks with memoization and incomplete markdown handling
   return (
     <TranslationsContext.Provider value={translationsValue}>
@@ -1420,7 +1456,10 @@ const useStreamdown = (
                 )}
                 {BlockComponent === Block &&
                 parseMarkdownIntoBlocksFn === parseMarkdownIntoBlocks ? (
-                  <RenderedBlocks blocks={blocksToRender.map(getBlockProps)} />
+                  <RenderedBlocks
+                    blocks={blocksToRender.map(getBlockProps)}
+                    reuseList={canReuseList()}
+                  />
                 ) : (
                   blocksToRender.map((block, index) => (
                     <BlockComponent

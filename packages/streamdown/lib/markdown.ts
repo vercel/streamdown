@@ -388,3 +388,6 @@ const post = (tree: Nodes, options: Readonly<Options>): ReactElement => {
     passNode: true,
   });
 };
+
+// Share the processor and JSX conversion with the streaming list renderer.
+export { getCachedProcessor, post };
