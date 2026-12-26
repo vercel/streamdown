@@ -86,7 +86,34 @@ Deep content
         "a closing tag inside a code block",
         "<details>\n<summary>Code</summary>\n\n```html\n</details>\n```\n\nMore text\n\n</details>",
       ],
+      [
+        "a closing tag inside a code block in a list",
+        "<details>\n<summary>Code</summary>\n\n- Item\n\n  ```html\n  </details>\n  ```\n\nMore text\n\n</details>",
+      ],
+      [
+        "a closing tag inside inline code",
+        "<details>\n<summary>Code</summary>\n\nEnd it with `</details>`.\n\nMore text\n\n</details>",
+      ],
+      [
+        "a closing tag and a backtick inside inline code",
+        "<details>\n<summary>Code</summary>\n\nType `` `</details>` ``.\n\nMore text\n\n</details>",
+      ],
+      [
+        "an escaped closing tag",
+        "<details>\n<summary>Code</summary>\n\nEnd it with \\</details>.\n\nMore text\n\n</details>",
+      ],
     ])("should keep an HTML block together with %s", (_name, html) => {
+      expect(parseMarkdownIntoBlocks(`${html}\n\nAfter`)).toEqual([
+        `${html}\n\n`,
+        "After",
+      ]);
+    });
+
+    it.each([
+      ["a backtick that opens no code", "<div>\n\nA ` b </div>"],
+      ["an escaped backtick", "<div>\n\nA \\` b </div> `"],
+      ["inline code", "<div>\n\nA `b` </div>"],
+    ])("should still end the block at a closing tag after %s", (_name, html) => {
       expect(parseMarkdownIntoBlocks(`${html}\n\nAfter`)).toEqual([
         `${html}\n\n`,
         "After",
