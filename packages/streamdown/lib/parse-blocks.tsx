@@ -109,6 +109,26 @@ const voidElements = new Set([
 const htmlTagPattern =
   /<!--[\s\S]*?(?:-->|$)|<(\/?)([A-Za-z][\w:-]*)(?=[\s>/])[^>]*(?:>|$)/g;
 
+// Text that hides a tag: an escaped character, or inline code, which ends at the
+// next run of as many backticks. A run without such an end is only text.
+// No lookbehind, which Safari < 16.4 cannot parse.
+const literalTextPattern =
+  /\\[\s\S]|(`+)(?!`)[^`]*(?:(?!\1(?!`))`+[^`]+)*\1(?!`)|`+/;
+const inlineTagPattern = new RegExp(
+  `${literalTextPattern.source}|${htmlTagPattern.source}`,
+  "g"
+);
+
+// The block tokens inside a list or quote
+const nestedBlocks = (token: Token): Token[] | undefined => {
+  if (token.type === "list") {
+    return token.items;
+  }
+  if (token.type === "list_item" || token.type === "blockquote") {
+    return token.tokens;
+  }
+};
+
 // The elements that are open after the HTML read so far, outermost first. The
 // number of open elements per name lets a closing tag that matches none of them
 // be ignored without searching the stack.
@@ -120,8 +140,29 @@ class OpenElements {
     return this.stack.length === 0;
   }
 
-  read(html: string): void {
-    for (const [tag, slash, name] of html.matchAll(htmlTagPattern)) {
+  // Tags in code are only text, also in a code block inside a list or quote.
+  read(token: Token): void {
+    if (token.type === "code") {
+      return;
+    }
+    if (token.type === "html") {
+      this.readTags(token.raw, htmlTagPattern);
+      return;
+    }
+    const children = nestedBlocks(token);
+    if (!children) {
+      this.readTags(token.raw, inlineTagPattern);
+      return;
+    }
+    for (const child of children) {
+      this.read(child);
+    }
+  }
+
+  private readTags(text: string, pattern: RegExp): void {
+    for (const match of text.matchAll(pattern)) {
+      const [tag] = match;
+      const [slash, name] = match.slice(-2);
       if (!(name && tag.endsWith(">"))) {
         continue;
       }
@@ -238,17 +279,15 @@ const mergeTokensIntoBlocks = (tokens: Token[]): string[] => {
     const mergedBlocksLen = mergedBlocks.length;
 
     // Inside an HTML block: merge with the previous block until every element
-    // opened by it is closed. Tags in a code block are only text.
+    // opened by it is closed.
     if (!openElements.isEmpty) {
       mergedBlocks[mergedBlocksLen - 1] += currentBlock;
-      if (token.type !== "code") {
-        openElements.read(currentBlock);
-      }
+      openElements.read(token);
       continue;
     }
 
     if (token.type === "html" && token.block) {
-      openElements.read(currentBlock);
+      openElements.read(token);
     }
 
     // marked v18 no longer absorbs a block token's trailing blank line(s) into
