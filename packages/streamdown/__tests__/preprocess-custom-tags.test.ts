@@ -284,6 +284,11 @@ describe("preprocessCustomTags", () => {
     "Display `a\n</note>\nb` here.",
     "Display `<note>` here.",
     "An unmatched `` before `</note>`.",
+    "Display `a\n**\n</note>\nb` here.",
+    "Display `a\n*_-\n</note>\nb` here.",
+    "Display `a\n= = =\n</note>\nb` here.",
+    "Display `a\n*** more\n</note>\nb` here.",
+    "Display `a\n    ***\n</note>\nb` here.",
     "Display `a\n#not-a-heading </note>\nb` here.",
     "Display `<!-- </note>` --> here.",
     'Display `<a title="</note>`"> here.',
@@ -302,6 +307,16 @@ describe("preprocessCustomTags", () => {
   });
 
   it.each([
+    "Text `\n***",
+    "Text `\n- ***",
+    "Text `\n___\r",
+    "Text `\n _\t_ _ ",
+    "Text `\n- - -",
+    "Text `\n===",
+    "Text `\n--",
+    "Text `\n   =\t",
+    "> Text `\n> ***",
+    "- Text `\n  ---",
     "# Heading `",
     "   ######\tHeading `",
     "\uFEFF# Heading `",

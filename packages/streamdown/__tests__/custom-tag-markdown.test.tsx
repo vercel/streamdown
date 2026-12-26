@@ -60,6 +60,29 @@ describe("markdown inside custom tags (blank lines / block containers)", () => {
     expect(el?.querySelector("code")?.textContent).toBe("code");
   });
 
+  it.each([
+    ["static", "***"],
+    ["streaming", "***"],
+    ["static", "==="],
+    ["streaming", "==="],
+  ] as const)("renders a note in %s mode after %s", (mode, line) => {
+    const { container } = render(
+      <Streamdown
+        allowedTags={{ note: [] }}
+        components={{ note: AiThinking }}
+        mode={mode}
+      >
+        {`Text \`\n${line}\n<note>\n**bold** and \`code\`\n</note>`}
+      </Streamdown>
+    );
+
+    const note = container.querySelector('[data-testid="ai-thinking"]');
+    expect(note?.querySelector('[data-streamdown="strong"]')?.textContent).toBe(
+      "bold"
+    );
+    expect(note?.querySelector("code")?.textContent).toBe("code");
+  });
+
   it("parses bold on the same line as the opening tag", () => {
     const { container } = render(
       <Streamdown

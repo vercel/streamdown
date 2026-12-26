@@ -47,6 +47,10 @@ const BLANK_LINE_RE = /\n\n/g;
 const FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
 const SPAN_BREAK_RE =
   /[ \t\r]*\n|(?:^\uFEFF)? {0,3}(?:>[ \t]*|(?:[*+-]|\d{1,9}[.)])[ \t]+)*#{1,6}(?=[ \t\r\n]|$)/y;
+// A thematic break needs three or more matching markers. Setext
+// underlines can be shorter, but cannot have spaces between markers.
+const SEPARATOR_LINE_RE =
+  / {0,3}(?:>[ \t]*)*(?:=+|-+|(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)?([*_-])(?:[ \t]*\1){2,})[ \t]*\r?(?=\n|$)/y;
 // Short empty comments (<!--> and <!--->) already end at their first >.
 const COMMENT_OPEN_RE = /<!--(?!-?>)/y;
 // Only quoted attribute values can contain a backtick or a literal >.
@@ -159,10 +163,12 @@ const isEscaped = (text: string, index: number): boolean => {
   return escaped;
 };
 
-// A span cannot cross a blank line or either edge of an ATX heading.
+// A span cannot cross a blank line, a separator or either edge of an
+// ATX heading. Separators contain no backticks, so check only one side.
 const breaksSpan = (text: string, newline: number): boolean => {
   SPAN_BREAK_RE.lastIndex = newline + 1;
-  if (SPAN_BREAK_RE.test(text)) {
+  SEPARATOR_LINE_RE.lastIndex = newline + 1;
+  if (SPAN_BREAK_RE.test(text) || SEPARATOR_LINE_RE.test(text)) {
     return true;
   }
   SPAN_BREAK_RE.lastIndex = text.lastIndexOf("\n", newline - 1) + 1;
