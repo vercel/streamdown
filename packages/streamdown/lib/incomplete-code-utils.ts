@@ -1,3 +1,5 @@
+import { Lexer, type Token, type Tokens } from "marked";
+
 /**
  * Regex matching a code fence at the start of a line per CommonMark spec.
  * Allows up to 3 spaces of indentation, then 3+ backticks or 3+ tildes.
@@ -7,7 +9,50 @@ const CODE_FENCE_PATTERN = /^[ \t]{0,3}(`{3,}|~{3,})/;
 
 const LINE_ENDING_PATTERN = /\r\n|\r|\n/;
 
+const LINE_ENDINGS_PATTERN = /\r\n|\r/g;
+
 const SPACES_OR_TABS_PATTERN = /^[ \t]*$/;
+
+const TAB_SIZE = 4;
+
+// marked counts a tab after spaces as a full four columns, which can end a list
+// item early.
+const expandTabs = (markdown: string): string =>
+  markdown
+    .split("\t")
+    .map((part, index, parts) => {
+      if (index === parts.length - 1) {
+        return part;
+      }
+      const column = part.length - part.lastIndexOf("\n") - 1;
+      return part + " ".repeat(TAB_SIZE - (column % TAB_SIZE));
+    })
+    .join("");
+
+const getLastToken = (tokens: Token[] = []): Token | undefined =>
+  tokens.findLast((token) => token.type !== "space");
+
+/**
+ * Returns the content that is still being written: the last block inside
+ * trailing lists and blockquotes, without their indentation and markers.
+ * Returns the markdown unchanged when it does not end in a list or blockquote.
+ */
+const getTrailingContent = (markdown: string): string => {
+  const lexer = new Lexer({ gfm: true });
+  let content = markdown;
+  let token = getLastToken(
+    lexer.blockTokens(
+      expandTabs(markdown.replaceAll(LINE_ENDINGS_PATTERN, "\n"))
+    )
+  );
+  while (token?.type === "list" || token?.type === "blockquote") {
+    const container: Token | undefined =
+      token.type === "list" ? (token as Tokens.List).items.at(-1) : token;
+    token = getLastToken((container as Tokens.Blockquote | undefined)?.tokens);
+    content = token?.raw ?? "";
+  }
+  return content;
+};
 
 /**
  * Regex matching a GFM table delimiter row.
@@ -21,7 +66,8 @@ const TABLE_DELIMITER_PATTERN =
  * by walking line-by-line per the CommonMark spec.
  *
  * Only counts fences that start at the beginning of a line (with up to 3
- * spaces of indentation). This avoids false positives from inline backticks
+ * spaces of indentation), relative to the list item or blockquote that
+ * contains them. This avoids false positives from inline backticks
  * and correctly handles fences of any length (3+).
  *
  * A closing fence must use the same character as the opening fence, be at
@@ -32,10 +78,14 @@ const TABLE_DELIMITER_PATTERN =
  * @returns true if there's an unclosed code fence
  */
 export const hasIncompleteCodeFence = (markdown: string): boolean => {
+  if (!(markdown.includes("```") || markdown.includes("~~~"))) {
+    return false;
+  }
+
   let openFenceChar: string | null = null;
   let openFenceLength = 0;
 
-  for (const line of markdown.split(LINE_ENDING_PATTERN)) {
+  for (const line of getTrailingContent(markdown).split(LINE_ENDING_PATTERN)) {
     const match = CODE_FENCE_PATTERN.exec(line);
     if (!match) {
       continue;
