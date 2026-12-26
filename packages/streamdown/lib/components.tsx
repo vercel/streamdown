@@ -248,7 +248,10 @@ const MemoLi = memo<LiProps>(
 
     return (
       <li
-        className={cn("py-1 [&>p]:inline", className)}
+        className={cn(
+          "py-1 [&>p:first-of-type]:inline [&>p:not(:first-of-type)]:mt-1",
+          className
+        )}
         data-streamdown="list-item"
         {...props}
       >
