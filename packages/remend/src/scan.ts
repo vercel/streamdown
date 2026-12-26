@@ -27,6 +27,8 @@ import { resolveLinkClose } from "./link-destination";
 //   (a line like ```code``` is inline code, not a fence).
 // - A fence closes on a run of the same character at least as long as the
 //   opener, alone on its line. Lines may end in \n or \r\n.
+// - A line indented four or more columns is code only where nothing else can
+//   claim the indent, as described at isIndentedCodeLine.
 // - An inline code span opened by a run of N backticks closes only on a run
 //   of exactly N backticks. Other runs are literal inside the span.
 // - A span cannot cross a blank line: inline parsing is paragraph-scoped, so
@@ -43,6 +45,8 @@ export const REGION = {
   CODE_SPAN: 4,
   /** An inline code span whose closing run has not arrived yet */
   CODE_SPAN_OPEN: 5,
+  /** A line of an indented code block, including its indentation */
+  INDENTED_CODE: 6,
 } as const;
 
 export type Region = (typeof REGION)[keyof typeof REGION];
@@ -314,6 +318,124 @@ const paintFences = (text: string, regions: Uint8Array): OpenFence | null => {
   return openFence;
 };
 
+const INDENTED_LINE_HINT = /(?:^|\n)(?: {4}| {0,3}\t)/;
+const INDENTED_LINE = /^(?: {4}| {0,3}\t)/;
+const UNINDENTED_LINE = /^[^ \t]/;
+const TAG_LINE = /^[ \t]*<[\w!/?-]/;
+// A list marker or footnote label, whose content may be indented on later lines
+const CONTAINER_LINE =
+  /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])(?:[ \t\r]|$)|\[\^[^\]\s]+\]:)/;
+const HEADING_OR_BREAK =
+  /^ {0,3}(?:#{1,6}(?:[ \t\r]|$)|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})\r?$)/;
+const DISPLAY_MATH_DELIMITER = /\$\$|\\[[\]]/g;
+
+const isInDisplayMathAfter = (line: string, inMath: boolean): boolean => {
+  let open = inMath;
+  for (const [delimiter] of line.matchAll(DISPLAY_MATH_DELIMITER)) {
+    open = delimiter === "$$" ? !open : delimiter === "\\[";
+  }
+  return open;
+};
+
+interface OpenBlocks {
+  block: "none" | "paragraph" | "html" | "code";
+  /** Whether a list item or footnote may still claim an indented line */
+  inContainer: boolean;
+  inMath: boolean;
+}
+
+// An indent of four columns is only code when no open block can claim it, and
+// healing prose is the behavior to fall back on, so a line stays prose when it:
+//
+// - continues a paragraph or an HTML block
+// - may belong to a list item or footnote. Telling an item's paragraph from
+//   its code takes the item's content column, so nothing after a list marker
+//   counts until an unindented line ends the list
+// - is in display math that is still open
+// - starts the block with a list marker, which reads as a nested item
+// - starts the block with an HTML tag, which normalizeHtmlIndentation in
+//   Streamdown turns back into markup
+const isIndentedCodeLine = (line: string, open: OpenBlocks): boolean => {
+  if (open.inContainer || open.inMath || !INDENTED_LINE.test(line)) {
+    return false;
+  }
+  return (
+    open.block === "code" ||
+    (open.block === "none" &&
+      !(TAG_LINE.test(line) || CONTAINER_LINE.test(line)))
+  );
+};
+
+// Updates the open blocks after a line of prose. Only a blank line ends an
+// HTML block.
+const readProseLine = (line: string, open: OpenBlocks): void => {
+  const isHtml = open.block === "html";
+  const endsParagraph = !isHtml && HEADING_OR_BREAK.test(line);
+  if (CONTAINER_LINE.test(line)) {
+    open.inContainer = true;
+  } else if (
+    UNINDENTED_LINE.test(line) &&
+    (endsParagraph || open.block === "none" || open.block === "code")
+  ) {
+    // Not a lazy continuation line, so it ends the list
+    open.inContainer = false;
+  }
+  open.inMath = isInDisplayMathAfter(line, open.inMath);
+  if (endsParagraph) {
+    open.block = "none";
+  } else if (!isHtml) {
+    open.block = TAG_LINE.test(line) ? "html" : "paragraph";
+  }
+};
+
+// Updates the open blocks after a line of a fence. A list marker may come
+// before the opener, but markers in the body are code.
+const readFenceLine = (
+  line: string,
+  startsInProse: boolean,
+  open: OpenBlocks
+): void => {
+  if (startsInProse && CONTAINER_LINE.test(line)) {
+    open.inContainer = true;
+  } else if (UNINDENTED_LINE.test(line) && open.block !== "html") {
+    open.inContainer = false;
+  }
+  if (open.block !== "html") {
+    open.block = "none";
+  }
+};
+
+const paintIndentedCode = (text: string, regions: Uint8Array): void => {
+  if (!INDENTED_LINE_HINT.test(text)) {
+    return;
+  }
+  const n = text.length;
+  const open: OpenBlocks = { block: "none", inContainer: false, inMath: false };
+  let lineStart = 0;
+
+  while (lineStart < n) {
+    let lineEnd = text.indexOf("\n", lineStart);
+    if (lineEnd === -1) {
+      lineEnd = n;
+    }
+    const line = text.slice(lineStart, lineEnd);
+
+    if (line.trim() === "") {
+      // Indented code continues past a blank line
+      open.block = open.block === "code" ? "code" : "none";
+    } else if (regions[lineEnd - 1] !== REGION.PROSE) {
+      readFenceLine(line, regions[lineStart] === REGION.PROSE, open);
+    } else if (isIndentedCodeLine(line, open)) {
+      regions.fill(REGION.INDENTED_CODE, lineStart, Math.min(lineEnd + 1, n));
+      open.block = "code";
+    } else {
+      readProseLine(line, open);
+    }
+
+    lineStart = lineEnd + 1;
+  }
+};
+
 const measureBacktickRun = (text: string, start: number): number => {
   let end = start + 1;
   while (end < text.length && text[end] === "`") {
@@ -414,6 +536,7 @@ const paintSpans = (text: string, regions: Uint8Array): OpenSpan | null => {
 const scanText = (text: string): TextScan => {
   const regions = new Uint8Array(text.length);
   const openFence = paintFences(text, regions);
+  paintIndentedCode(text, regions);
   const openSpan = paintSpans(text, regions);
   return {
     text,
@@ -453,7 +576,7 @@ export const clearScanCache = (): void => {
   cachedScan = null;
 };
 
-/** A code construct here means a fence or inline span. */
+/** A code construct here means a code block or inline span. */
 export const isCodeAt = (scan: TextScan, position: number): boolean => {
   if (position >= scan.regions.length) {
     return scan.openFence !== null || scan.openSpan !== null;
@@ -479,6 +602,10 @@ export const isFenceAt = (scan: TextScan, position: number): boolean => {
     region === REGION.FENCE_BODY
   );
 };
+
+/** Whether the position is inside a code block, fenced or indented */
+export const isCodeBlockAt = (scan: TextScan, position: number): boolean =>
+  isFenceAt(scan, position) || scan.regions[position] === REGION.INDENTED_CODE;
 
 export const isCompleteSpanAt = (scan: TextScan, position: number): boolean =>
   scan.regions[position] === REGION.CODE_SPAN;

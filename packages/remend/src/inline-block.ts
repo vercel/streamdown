@@ -1,6 +1,6 @@
 import {
   type ContainerPrefix,
-  isFenceAt,
+  isCodeBlockAt,
   skipContainerPrefix,
   type TextScan,
 } from "./scan";
@@ -59,7 +59,7 @@ export const findInlineBlockStart = (scan: TextScan): number => {
     }
     if (
       content === "" ||
-      isFenceAt(scan, prefix.contentStart) ||
+      isCodeBlockAt(scan, prefix.contentStart) ||
       // A list marker walk would read the first star of * * * as an item
       thematicBreakPattern.test(text.slice(lineStart, lineEnd).trim()) ||
       thematicBreakPattern.test(content) ||

@@ -2,7 +2,7 @@
 // Setext headings use --- or === on the line below text to create headings
 // During streaming, partial list items (like "-") can be misinterpreted as setext heading underlines
 
-import { getScan } from "./scan";
+import { getScan, isCodeBlockAt } from "./scan";
 
 // Regex patterns defined at top level for performance
 const DASH_ONLY_PATTERN = /^-{1,2}$/;
@@ -166,9 +166,9 @@ export const handleIncompleteSetextHeading = (text: string): string => {
     return text;
   }
 
-  // Inside an unterminated fenced code block every line is code, so nothing
-  // can turn into a heading and a zero-width space would end up in the code
-  if (getScan(text).openFence) {
+  // Nothing in a code block can turn into a heading, and a zero-width space
+  // would end up in the code
+  if (isCodeBlockAt(getScan(text), lastNewlineIndex + 1)) {
     return text;
   }
 
