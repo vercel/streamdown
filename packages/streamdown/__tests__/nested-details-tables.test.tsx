@@ -120,6 +120,13 @@ Deep content
       ]);
     });
 
+    it("should read many backtick runs of different lengths quickly", () => {
+      const runs = Array.from({ length: 1500 }, (_, i) => "`".repeat(i + 1));
+      const start = performance.now();
+      parseMarkdownIntoBlocks(`<div>\n\n${runs.join("a")}`);
+      expect(performance.now() - start).toBeLessThan(1000);
+    });
+
     it("should still end the block at a closing tag with unclosed tags inside", () => {
       const html = "<ul>\n<li>One\n<li>Two\n\n</ul>";
 
