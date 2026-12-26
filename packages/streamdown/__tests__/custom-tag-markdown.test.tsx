@@ -16,6 +16,73 @@ const Snippet = (props: CustomComponentProps) => (
 );
 
 describe("markdown inside custom tags (blank lines / block containers)", () => {
+  it.each([
+    "static",
+    "streaming",
+  ] as const)("keeps a literal closing tag in inline code in %s mode", (mode) => {
+    const { container } = render(
+      <Streamdown
+        allowedTags={{ "ai-thinking": [] }}
+        components={{ "ai-thinking": AiThinking }}
+        mode={mode}
+        skipHtml
+      >
+        {
+          "<ai-thinking>\n\nDisplay `</ai-thinking>` here.\n\nFinish.\n\n</ai-thinking>"
+        }
+      </Streamdown>
+    );
+
+    const el = container.querySelector('[data-testid="ai-thinking"]');
+    expect(el?.querySelector("code")?.textContent).toBe("</ai-thinking>");
+    expect(container.textContent).toContain("Finish.");
+  });
+
+  it.each([
+    "# Heading `",
+    "<!-- ` -->",
+    '<br title="`" />',
+  ])("parses markdown inside a container after %s", (prefix) => {
+    const { container } = render(
+      <Streamdown
+        allowedTags={{ "ai-thinking": [] }}
+        components={{ "ai-thinking": AiThinking }}
+        mode="static"
+      >
+        {`${prefix}\n<ai-thinking>\n**bold** and \`code\`\n</ai-thinking>`}
+      </Streamdown>
+    );
+
+    const el = container.querySelector('[data-testid="ai-thinking"]');
+    expect(el?.querySelector('[data-streamdown="strong"]')?.textContent).toBe(
+      "bold"
+    );
+    expect(el?.querySelector("code")?.textContent).toBe("code");
+  });
+
+  it.each([
+    ["static", "***"],
+    ["streaming", "***"],
+    ["static", "==="],
+    ["streaming", "==="],
+  ] as const)("renders a note in %s mode after %s", (mode, line) => {
+    const { container } = render(
+      <Streamdown
+        allowedTags={{ note: [] }}
+        components={{ note: AiThinking }}
+        mode={mode}
+      >
+        {`Text \`\n${line}\n<note>\n**bold** and \`code\`\n</note>`}
+      </Streamdown>
+    );
+
+    const note = container.querySelector('[data-testid="ai-thinking"]');
+    expect(note?.querySelector('[data-streamdown="strong"]')?.textContent).toBe(
+      "bold"
+    );
+    expect(note?.querySelector("code")?.textContent).toBe("code");
+  });
+
   it("parses bold on the same line as the opening tag", () => {
     const { container } = render(
       <Streamdown

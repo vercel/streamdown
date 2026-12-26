@@ -45,6 +45,17 @@ const LEADING_NEWLINES_RE = /^\n*/;
 const TRAILING_NEWLINES_RE = /\n*$/;
 const BLANK_LINE_RE = /\n\n/g;
 const FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
+const SPAN_BREAK_RE =
+  /[ \t\r]*\n|(?:^\uFEFF)? {0,3}(?:>[ \t]*|(?:[*+-]|\d{1,9}[.)])[ \t]+)*#{1,6}(?=[ \t\r\n]|$)/y;
+// A thematic break needs three or more matching markers. Setext
+// underlines can be shorter, but cannot have spaces between markers.
+const SEPARATOR_LINE_RE =
+  / {0,3}(?:>[ \t]*)*(?:=+|-+|(?:(?:[*+-]|\d{1,9}[.)])[ \t]+)?([*_-])(?:[ \t]*\1){2,})[ \t]*\r?(?=\n|$)/y;
+// Short empty comments (<!--> and <!--->) already end at their first >.
+const COMMENT_OPEN_RE = /<!--(?!-?>)/y;
+// Only quoted attribute values can contain a backtick or a literal >.
+const TAG_WITH_ATTRIBUTES_RE =
+  /<[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)+\s*\/?>/y;
 const REGEXP_METACHAR_RE = /[.*+?^${}()|[\]\\]/g;
 
 // Containers nested deeper than this are left as raw text in their ancestor's
@@ -144,17 +155,100 @@ const findFences = (text: string): [number, number][] => {
   return fences;
 };
 
-// A predicate for whether an offset is inside fenced code. Offsets must be
-// queried in ascending order.
-const createInFence = (text: string) => {
+const isEscaped = (text: string, index: number): boolean => {
+  let escaped = false;
+  for (let i = index - 1; text[i] === "\\"; i -= 1) {
+    escaped = !escaped;
+  }
+  return escaped;
+};
+
+// A span cannot cross a blank line, a separator or either edge of an
+// ATX heading. Separators contain no backticks, so check only one side.
+const breaksSpan = (text: string, newline: number): boolean => {
+  SPAN_BREAK_RE.lastIndex = newline + 1;
+  SEPARATOR_LINE_RE.lastIndex = newline + 1;
+  if (SPAN_BREAK_RE.test(text) || SEPARATOR_LINE_RE.test(text)) {
+    return true;
+  }
+  SPAN_BREAK_RE.lastIndex = text.lastIndexOf("\n", newline - 1) + 1;
+  return SPAN_BREAK_RE.test(text);
+};
+
+// At each possible opener, record the end of the next run of the same
+// length. Searching backwards lets an unmatched opener stay literal without
+// repeatedly scanning the rest of the paragraph for a closer.
+const findCodeEnds = (text: string): Uint32Array => {
   const fences = findFences(text);
-  let i = 0;
-  return (index: number): boolean => {
-    while (i < fences.length && fences[i][1] <= index) {
-      i += 1;
+  const ends = new Uint32Array(text.length);
+  const next = new Map<number, number>();
+  let fence = fences.pop();
+  let i = text.length;
+  while (i > 0) {
+    if (fence && i === fence[1]) {
+      i = fence[0];
+      ends[i] = fence[1];
+      fence = fences.pop();
+      next.clear();
+      continue;
     }
-    return i < fences.length && fences[i][0] <= index;
-  };
+    i -= 1;
+    if (text[i] === "\n" && breaksSpan(text, i)) {
+      next.clear();
+    } else if (text[i] === "`") {
+      const end = i + 1;
+      while (text[i - 1] === "`") {
+        i -= 1;
+      }
+      // Only the first backtick of an opener can be escaped. Backslashes
+      // inside a span are literal, so a closer always uses the full run.
+      const length = end - i - Number(isEscaped(text, i));
+      ends[i] = next.get(length) ?? 0;
+      next.set(end - i, end);
+    }
+  }
+  return ends;
+};
+
+const markupEndAt = (text: string, start: number, lastCommentEnd: number) => {
+  if (text[start] !== "<" || isEscaped(text, start)) {
+    return 0;
+  }
+  // Avoid rescanning the suffix for every unterminated comment opener.
+  COMMENT_OPEN_RE.lastIndex = start;
+  if (start + 4 <= lastCommentEnd && COMMENT_OPEN_RE.test(text)) {
+    return text.indexOf("-->", start + 4) + 3;
+  }
+  TAG_WITH_ATTRIBUTES_RE.lastIndex = start;
+  return TAG_WITH_ATTRIBUTES_RE.test(text)
+    ? TAG_WITH_ATTRIBUTES_RE.lastIndex
+    : 0;
+};
+
+const createInCode = (text: string) => {
+  if (!(text.includes("`") || text.includes("~~~"))) {
+    return () => false;
+  }
+  // Mark each fence or span in document order. The first matched opener
+  // wins, so runs inside a span cannot open another one past its end.
+  const ends = findCodeEnds(text);
+  const lastCommentEnd = text.lastIndexOf("-->");
+  for (let start = 0; start < text.length; ) {
+    const end = ends[start];
+    if (end) {
+      ends.fill(end, start, end);
+      start = end;
+      continue;
+    }
+    // Only skip HTML outside code. A backtick in a comment or quoted
+    // attribute cannot open a span, but it can close one that started first.
+    const markupEnd = markupEndAt(text, start, lastCommentEnd);
+    if (markupEnd) {
+      ends.fill(0, start, markupEnd);
+    }
+    start = markupEnd || start + 1;
+  }
+  return (index: number): boolean => Boolean(ends[index]);
 };
 
 const SELF_CLOSING_END_RE = /\/\s*>$/;
@@ -165,13 +259,16 @@ const TAG_NAME_RE = /^<([A-Za-z][\w:-]*)/;
 // nearest unmatched opening tag of the same name, so an outer tag is not
 // stopped at an inner tag's closing tag. Matching each tag name on its own
 // does that, and then which pairs are seen depends on the allowedTags order.
-// Tags inside fenced code are code text, not markup, so they are skipped.
-const multilinePairs = (markdown: string, tagNames: string[]): Container[] => {
+// Tags inside fences and code spans are code text, so they are skipped.
+const multilinePairs = (
+  markdown: string,
+  tagNames: string[],
+  inCode: (index: number) => boolean
+): Container[] => {
   const boundary = new RegExp(
     `<(/?)(${tagNames.map(escapeRegExp).join("|")})(?=[\\s>/])[^>]*>`,
     "gi"
   );
-  const inFence = createInFence(markdown);
   const pairs: Container[] = [];
   // One stack per tag name: a closing tag pairs with the nearest unmatched
   // opening tag of its own name, whatever other tags are open in between.
@@ -180,7 +277,7 @@ const multilinePairs = (markdown: string, tagNames: string[]): Container[] => {
   let nextNewline = markdown.indexOf("\n");
 
   for (const match of markdown.matchAll(boundary)) {
-    if (inFence(match.index)) {
+    if (inCode(match.index)) {
       continue;
     }
     const name = match[2].toLowerCase();
@@ -282,7 +379,11 @@ const createLineScanner = (markdown: string) => {
  * that crosses an open container (`<a>\n<b>\n</a>\n</b>`) cannot nest, so it
  * is left as is, and so is a pair nested deeper than MAX_CONTAINER_DEPTH.
  */
-const parseContainers = (markdown: string, tagNames: string[]) => {
+const parseContainers = (
+  markdown: string,
+  tagNames: string[],
+  inCode = createInCode(markdown)
+) => {
   const startsBlock = createLineScanner(markdown);
   const roots: Container[] = [];
   const stack: Container[] = [];
@@ -296,7 +397,7 @@ const parseContainers = (markdown: string, tagNames: string[]) => {
     }
   };
 
-  for (const pair of multilinePairs(markdown, tagNames)) {
+  for (const pair of multilinePairs(markdown, tagNames, inCode)) {
     let parent = stack.at(-1);
     while (parent && parent.closeEnd <= pair.open) {
       close(parent);
@@ -392,6 +493,7 @@ const normalizeUnclosedOpenTags = (
   tagNames: string[]
 ): string => {
   const openOnly = new RegExp(tagNames.map(openTagSource).join("|"), "gi");
+  const inCode = createInCode(markdown);
   let startsBlock: ((index: number) => boolean) | undefined;
   let lastCloses: Map<string, number> | undefined;
   // Where the last closing tag of each name starts, so checking for a tag's
@@ -403,12 +505,13 @@ const normalizeUnclosedOpenTags = (
       "gi"
     );
     for (const close of markdown.matchAll(closeRe)) {
-      closes.set(close[1].toLowerCase(), close.index);
+      if (!inCode(close.index)) {
+        closes.set(close[1].toLowerCase(), close.index);
+      }
     }
     return closes;
   };
   const nonSpace = /\S/g;
-  const inFence = createInFence(markdown);
 
   let result = "";
   let lastIndex = 0;
@@ -429,15 +532,14 @@ const normalizeUnclosedOpenTags = (
     const fullOpen = match[0];
     const openEnd = match.index + fullOpen.length;
 
-    // A tag inside fenced code is code text, not a container.
-    if (inFence(match.index)) {
+    if (inCode(match.index)) {
       match = openOnly.exec(markdown);
       continue;
     }
 
     // A tag that follows text on its line is inline HTML, not a streaming
     // container.
-    startsBlock ??= parseContainers(markdown, tagNames).startsBlock;
+    startsBlock ??= parseContainers(markdown, tagNames, inCode).startsBlock;
     if (!startsBlock(match.index)) {
       match = openOnly.exec(markdown);
       continue;
@@ -544,7 +646,7 @@ export const preprocessCustomTags = (
   markdown: string,
   tagNames: string[]
 ): string => {
-  if (!tagNames.length) {
+  if (!(tagNames.length && markdown.includes("<"))) {
     return markdown;
   }
 
