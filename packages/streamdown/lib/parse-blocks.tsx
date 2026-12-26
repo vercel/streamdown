@@ -109,15 +109,24 @@ const voidElements = new Set([
 const htmlTagPattern =
   /<!--[\s\S]*?(?:-->|$)|<(\/?)([A-Za-z][\w:-]*)(?=[\s>/])[^>]*(?:>|$)/g;
 
-// Text that hides a tag: an escaped character, or inline code, which ends at the
-// next run of as many backticks. A run without such an end is only text.
-// No lookbehind, which Safari < 16.4 cannot parse.
-const literalTextPattern =
-  /\\[\s\S]|(`+)(?!`)[^`]*(?:(?!\1(?!`))`+[^`]+)*\1(?!`)|`+/;
+// In text, a tag can also be hidden by an escape or by inline code, which starts
+// with a run of backticks.
 const inlineTagPattern = new RegExp(
-  `${literalTextPattern.source}|${htmlTagPattern.source}`,
+  `${/\\[\s\S]|`+/.source}|${htmlTagPattern.source}`,
   "g"
 );
+const backtickRunPattern = /`+/g;
+
+// The end of the first run of `length` backticks at or after `from`
+const findRunEnd = (text: string, length: number, from: number): number => {
+  const runs = new RegExp(backtickRunPattern);
+  runs.lastIndex = from;
+  let run = runs.exec(text);
+  while (run && run[0].length !== length) {
+    run = runs.exec(text);
+  }
+  return run ? run.index + length : from;
+};
 
 // The block tokens inside a list or quote
 const nestedBlocks = (token: Token): Token[] | undefined => {
@@ -146,12 +155,14 @@ class OpenElements {
       return;
     }
     if (token.type === "html") {
-      this.readTags(token.raw, htmlTagPattern);
+      for (const [tag, slash, name] of token.raw.matchAll(htmlTagPattern)) {
+        this.readTag(tag, slash, name);
+      }
       return;
     }
     const children = nestedBlocks(token);
     if (!children) {
-      this.readTags(token.raw, inlineTagPattern);
+      this.readText(token.raw);
       return;
     }
     for (const child of children) {
@@ -159,20 +170,37 @@ class OpenElements {
     }
   }
 
-  private readTags(text: string, pattern: RegExp): void {
-    for (const match of text.matchAll(pattern)) {
-      const [tag] = match;
-      const [slash, name] = match.slice(-2);
-      if (!(name && tag.endsWith(">"))) {
-        continue;
+  // Inline code ends at the next run of as many backticks. A run without such an
+  // end is only text. Knowing where the last run of each length starts tells
+  // them apart without a search, so the scan stays linear.
+  private readText(text: string): void {
+    const lastRuns = new Map<number, number>();
+    for (const run of text.matchAll(backtickRunPattern)) {
+      lastRuns.set(run[0].length, run.index);
+    }
+    const parts = new RegExp(inlineTagPattern);
+    let match = parts.exec(text);
+    while (match) {
+      const [part, slash, name] = match;
+      if (!part.startsWith("`")) {
+        this.readTag(part, slash, name);
+      } else if ((lastRuns.get(part.length) ?? -1) > match.index) {
+        parts.lastIndex = findRunEnd(text, part.length, parts.lastIndex);
       }
-      const tagName = name.toLowerCase();
-      if (slash) {
-        this.close(tagName);
-      } else if (!(voidElements.has(tagName) || tag.endsWith("/>"))) {
-        this.stack.push(tagName);
-        this.counts.set(tagName, (this.counts.get(tagName) ?? 0) + 1);
-      }
+      match = parts.exec(text);
+    }
+  }
+
+  private readTag(tag: string, slash?: string, name?: string): void {
+    if (!(name && tag.endsWith(">"))) {
+      return;
+    }
+    const tagName = name.toLowerCase();
+    if (slash) {
+      this.close(tagName);
+    } else if (!(voidElements.has(tagName) || tag.endsWith("/>"))) {
+      this.stack.push(tagName);
+      this.counts.set(tagName, (this.counts.get(tagName) ?? 0) + 1);
     }
   }
 
