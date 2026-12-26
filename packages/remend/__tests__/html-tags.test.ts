@@ -97,6 +97,32 @@ describe("incomplete HTML tag stripping", () => {
     expect(remend("$$a<b$$ done <span")).toBe("$$a<b$$ done");
   });
 
+  it("should not strip text after a < in an earlier block", () => {
+    for (const text of [
+      "Check that a<b holds.\n\nThen continue.",
+      "- loop while i<n\n- then stop",
+      "# When x<y\nBody text",
+      "| a<b | c |\n| d | e |",
+      "Hello <div\n\nNext paragraph",
+    ]) {
+      expect(remend(text)).toBe(text);
+    }
+  });
+
+  it("should still strip an incomplete tag in the last block", () => {
+    expect(remend("When a<b holds.\n\nText <span")).toBe(
+      "When a<b holds.\n\nText"
+    );
+    expect(remend('Done.\n\nHello <div\n  class="foo')).toBe("Done.\n\nHello");
+  });
+
+  it("should strip a tag whose attribute value has lines that look like blocks", () => {
+    expect(remend('See <chart\n  items="\n    - one\n    - two')).toBe("See");
+    expect(remend('When a<b holds.\n\nSee <chart note="Total\n| net')).toBe(
+      "When a<b holds.\n\nSee"
+    );
+  });
+
   it("should be disabled when htmlTags option is false", () => {
     expect(remend("Hello <div", { htmlTags: false })).toBe("Hello <div");
   });
