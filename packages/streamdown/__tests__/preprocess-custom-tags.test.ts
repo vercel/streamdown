@@ -278,6 +278,50 @@ describe("preprocessCustomTags", () => {
     );
   });
 
+  it.each([
+    "Display `</note>` here.",
+    "Display `` `</note>` `` here.",
+    "Display `a\n</note>\nb` here.",
+    "Display `<note>` here.",
+    "An unmatched `` before `</note>`.",
+  ])("should pair the real tags around %s", (body) => {
+    expect(preprocessCustomTags(`<note>\n${body}\n</note>`, ["note"])).toBe(
+      `<note>\n\n${body}\n\n</note>\n\n`
+    );
+  });
+
+  it("should not pad an opening tag on a continuation line of a code span", () => {
+    const md = "Display `a\n<note>\nb` here.";
+    expect(preprocessCustomTags(md, ["note"])).toBe(md);
+  });
+
+  it.each([
+    "`</note>`",
+    "~~~\n</note>\n~~~",
+  ])("should still interrupt an unclosed tag containing %s", (body) => {
+    expect(preprocessCustomTags(`<note>\n${body}`, ["note"])).toBe(
+      `<note>\n\n${body}`
+    );
+  });
+
+  it.each([
+    "``a",
+    "\\`a",
+    "`a\n \nb",
+    "`a\n~~~\nx\n~~~\nb",
+  ])("should keep a real closing tag after %s", (body) => {
+    expect(preprocessCustomTags(`<note>\n${body}</note>\``, ["note"])).toBe(
+      `<note>\n\n${body}\n\n</note>\n\n\``
+    );
+  });
+
+  it("should keep real nested tags around a code span", () => {
+    const md = "<note>\n<note>\n`</note>`\n</note>\n</note>";
+    expect(preprocessCustomTags(md, ["note"])).toBe(
+      "<note>\n\n<note>\n\n`</note>`\n\n</note>\n\n</note>\n\n"
+    );
+  });
+
   it("should not overflow the stack on pathologically deep nesting", () => {
     const depth = 20_000;
     const nested = `${"<note>\n".repeat(depth)}${"</note>\n".repeat(depth)}`;

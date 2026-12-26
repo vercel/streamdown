@@ -16,6 +16,28 @@ const Snippet = (props: CustomComponentProps) => (
 );
 
 describe("markdown inside custom tags (blank lines / block containers)", () => {
+  it.each([
+    "static",
+    "streaming",
+  ] as const)("keeps a literal closing tag in inline code in %s mode", (mode) => {
+    const { container } = render(
+      <Streamdown
+        allowedTags={{ "ai-thinking": [] }}
+        components={{ "ai-thinking": AiThinking }}
+        mode={mode}
+        skipHtml
+      >
+        {
+          "<ai-thinking>\n\nDisplay `</ai-thinking>` here.\n\nFinish.\n\n</ai-thinking>"
+        }
+      </Streamdown>
+    );
+
+    const el = container.querySelector('[data-testid="ai-thinking"]');
+    expect(el?.querySelector("code")?.textContent).toBe("</ai-thinking>");
+    expect(container.textContent).toContain("Finish.");
+  });
+
   it("parses bold on the same line as the opening tag", () => {
     const { container } = render(
       <Streamdown
