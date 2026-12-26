@@ -102,6 +102,14 @@ Deep content
         "an escaped closing tag",
         "<details>\n<summary>Code</summary>\n\nEnd it with \\</details>.\n\nMore text\n\n</details>",
       ],
+      [
+        "a self-closing tag inside a quoted attribute",
+        '<details title="Using <br/> in Markdown">\n<summary>More</summary>\n\nInside text\n\n</details>',
+      ],
+      [
+        "a closing tag inside a quoted attribute",
+        "<div>\n\nA <b title='x > </div>'>bold</b> word\n\nMore text\n\n</div>",
+      ],
     ])("should keep an HTML block together with %s", (_name, html) => {
       expect(parseMarkdownIntoBlocks(`${html}\n\nAfter`)).toEqual([
         `${html}\n\n`,
@@ -113,6 +121,9 @@ Deep content
       ["a backtick that opens no code", "<div>\n\nA ` b </div>"],
       ["an escaped backtick", "<div>\n\nA \\` b </div> `"],
       ["inline code", "<div>\n\nA `b` </div>"],
+      ["an apostrophe in an attribute name", "<div don't>\n\nIt's </div>"],
+      ["a quote inside an unquoted value", '<div title=a"b>\n\nA "b </div>'],
+      ["a quoted value without an end", '<div title="a>\n\nText </div>'],
     ])("should still end the block at a closing tag after %s", (_name, html) => {
       expect(parseMarkdownIntoBlocks(`${html}\n\nAfter`)).toEqual([
         `${html}\n\n`,
