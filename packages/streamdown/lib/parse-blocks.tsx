@@ -103,11 +103,27 @@ const voidElements = new Set([
   "wbr",
 ]);
 
-// An HTML comment, or a tag as its slash and its name. Names can hold hyphens and
-// colons (custom tags like <ai-thinking>). A comment or tag that is still open
+// An HTML comment, or the start of a tag as its slash and its name. Names can hold
+// hyphens and colons (custom tags like <ai-thinking>). A comment that is still open
 // at the end of the input runs up to it, so the scan stays linear.
 const htmlTagPattern =
-  /<!--[\s\S]*?(?:-->|$)|<(\/?)([A-Za-z][\w:-]*)(?=[\s>/])[^>]*(?:>|$)/g;
+  /<!--[\s\S]*?(?:-->|$)|<(\/?)([A-Za-z][\w:-]*)(?=[\s>/])/g;
+
+// The end of a tag, or a quoted attribute value, which can hold a ">". A quote only
+// starts a value after "=", and one without an end is ordinary text.
+const tagEndPattern = />|=\s*(?:"[^"]*"|'[^']*')/g;
+
+// The end of the tag whose name ends at `from`, or -1 when it is still open at the
+// end of the input
+const findTagEnd = (text: string, from: number): number => {
+  const parts = new RegExp(tagEndPattern);
+  parts.lastIndex = from;
+  let part = parts.exec(text);
+  while (part && part[0] !== ">") {
+    part = parts.exec(text);
+  }
+  return part ? parts.lastIndex : -1;
+};
 
 // In text, a tag can also be hidden by an escape or by inline code, which starts
 // with a run of backticks.
@@ -155,14 +171,12 @@ class OpenElements {
       return;
     }
     if (token.type === "html") {
-      for (const [tag, slash, name] of token.raw.matchAll(htmlTagPattern)) {
-        this.readTag(tag, slash, name);
-      }
+      this.readTags(token.raw, htmlTagPattern);
       return;
     }
     const children = nestedBlocks(token);
     if (!children) {
-      this.readText(token.raw);
+      this.readTags(token.raw, inlineTagPattern);
       return;
     }
     for (const child of children) {
@@ -173,35 +187,46 @@ class OpenElements {
   // Inline code ends at the next run of as many backticks. A run without such an
   // end is only text. Knowing where the last run of each length starts tells
   // them apart without a search, so the scan stays linear.
-  private readText(text: string): void {
+  private readTags(text: string, pattern: RegExp): void {
     const lastRuns = new Map<number, number>();
     for (const run of text.matchAll(backtickRunPattern)) {
       lastRuns.set(run[0].length, run.index);
     }
-    const parts = new RegExp(inlineTagPattern);
+    const parts = new RegExp(pattern);
     let match = parts.exec(text);
     while (match) {
       const [part, slash, name] = match;
-      if (!part.startsWith("`")) {
-        this.readTag(part, slash, name);
-      } else if ((lastRuns.get(part.length) ?? -1) > match.index) {
+      if (name) {
+        parts.lastIndex = this.readTag(text, parts.lastIndex, name, slash);
+      } else if (
+        part.startsWith("`") &&
+        (lastRuns.get(part.length) ?? -1) > match.index
+      ) {
         parts.lastIndex = findRunEnd(text, part.length, parts.lastIndex);
       }
       match = parts.exec(text);
     }
   }
 
-  private readTag(tag: string, slash?: string, name?: string): void {
-    if (!(name && tag.endsWith(">"))) {
-      return;
+  // Returns where the tag ends. One that is still open changes nothing yet.
+  private readTag(
+    text: string,
+    nameEnd: number,
+    name: string,
+    slash: string
+  ): number {
+    const end = findTagEnd(text, nameEnd);
+    if (end === -1) {
+      return text.length;
     }
     const tagName = name.toLowerCase();
     if (slash) {
       this.close(tagName);
-    } else if (!(voidElements.has(tagName) || tag.endsWith("/>"))) {
+    } else if (!(voidElements.has(tagName) || text[end - 2] === "/")) {
       this.stack.push(tagName);
       this.counts.set(tagName, (this.counts.get(tagName) ?? 0) + 1);
     }
+    return end;
   }
 
   // Also closes the elements left open inside the closed one, such as an <li>
