@@ -13,6 +13,22 @@ const LINE_ENDINGS_PATTERN = /\r\n|\r/g;
 
 const SPACES_OR_TABS_PATTERN = /^[ \t]*$/;
 
+const TAB_SIZE = 4;
+
+// marked counts a tab after spaces as a full four columns, which can end a list
+// item early.
+const expandTabs = (markdown: string): string =>
+  markdown
+    .split("\t")
+    .map((part, index, parts) => {
+      if (index === parts.length - 1) {
+        return part;
+      }
+      const column = part.length - part.lastIndexOf("\n") - 1;
+      return part + " ".repeat(TAB_SIZE - (column % TAB_SIZE));
+    })
+    .join("");
+
 const getLastToken = (tokens: Token[] = []): Token | undefined =>
   tokens.findLast((token) => token.type !== "space");
 
@@ -25,7 +41,9 @@ const getTrailingContent = (markdown: string): string => {
   const lexer = new Lexer({ gfm: true });
   let content = markdown;
   let token = getLastToken(
-    lexer.blockTokens(markdown.replaceAll(LINE_ENDINGS_PATTERN, "\n"))
+    lexer.blockTokens(
+      expandTabs(markdown.replaceAll(LINE_ENDINGS_PATTERN, "\n"))
+    )
   );
   while (token?.type === "list" || token?.type === "blockquote") {
     const container: Token | undefined =

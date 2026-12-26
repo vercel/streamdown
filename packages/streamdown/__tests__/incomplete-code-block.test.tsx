@@ -150,6 +150,12 @@ describe("hasIncompleteCodeFence utility", () => {
     ["a list marker line", "- ```js\n  a", "\n  ```"],
     ["a blockquote", "> ```js\n> a", "\n> ```"],
     ["a list in a blockquote", "> - a\n>\n>   ```js\n>   a", "\n>   ```"],
+    ["a tab-indented list", "10. ~~~js\n\ta", "\n\t~~~"],
+    [
+      "a list indented with spaces and a tab in a blockquote",
+      "> 100. ~~~js\n>   \ta",
+      "\n>      ~~~",
+    ],
     ["a CRLF list", "- ```js\r\n  a", "\r\n  ```\r\n"],
   ])("should track a fence in %s", (_name, open, close) => {
     expect(hasIncompleteCodeFence(open)).toBe(true);
@@ -308,6 +314,15 @@ describe("useIsCodeFenceIncomplete while streaming", () => {
     expect(
       streamLines(["- ```js", "  const a = 1;", "  ```", "- next"])
     ).toEqual([true, true, false, false]);
+  });
+
+  it.each([
+    ["spaces", "       "],
+    ["spaces and a tab", "   \t"],
+  ])("should stay true in a blockquoted list indented with %s", (_name, indent) => {
+    expect(
+      streamLines(["> 100. ~~~js", `>${indent}const k = 7;`, ">      ~~~"])
+    ).toEqual([true, true, false]);
   });
 
   it("should stay true until the closing fence in a CRLF footnote document", () => {
