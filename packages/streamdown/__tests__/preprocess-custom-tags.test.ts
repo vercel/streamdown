@@ -284,6 +284,12 @@ describe("preprocessCustomTags", () => {
     "Display `a\n</note>\nb` here.",
     "Display `<note>` here.",
     "An unmatched `` before `</note>`.",
+    "Display `a\n#not-a-heading </note>\nb` here.",
+    "Display `<!-- </note>` --> here.",
+    'Display `<a title="</note>`"> here.',
+    "Display <!--> `</note>` <!-- end --> here.",
+    "Display \\<!-- `</note>` --> here.",
+    'Display <a "x`</note>`"> here.',
   ])("should pair the real tags around %s", (body) => {
     expect(preprocessCustomTags(`<note>\n${body}\n</note>`, ["note"])).toBe(
       `<note>\n\n${body}\n\n</note>\n\n`
@@ -293,6 +299,29 @@ describe("preprocessCustomTags", () => {
   it("should not pad an opening tag on a continuation line of a code span", () => {
     const md = "Display `a\n<note>\nb` here.";
     expect(preprocessCustomTags(md, ["note"])).toBe(md);
+  });
+
+  it.each([
+    "# Heading `",
+    "   ######\tHeading `",
+    "\uFEFF# Heading `",
+    "> # Heading `",
+    "- # Heading `",
+    "<!-- ` -->",
+    "<!-- a\n`\nb -->",
+    '<div title="`"></div>',
+    "<br title='a > `' />",
+  ])("should not open a code span across a container after %s", (prefix) => {
+    const md = `${prefix}\n<note>\n**bold** and \`code\`\n</note>`;
+    expect(preprocessCustomTags(md, ["note"])).toBe(
+      `${prefix}\n<note>\n\n**bold** and \`code\`\n\n</note>\n\n`
+    );
+  });
+
+  it("should not close a code span in a later heading", () => {
+    expect(preprocessCustomTags("<note>\n`a</note>\n# Title `", ["note"])).toBe(
+      "<note>\n\n`a\n\n</note>\n\n\n# Title `"
+    );
   });
 
   it.each([

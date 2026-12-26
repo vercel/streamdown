@@ -45,7 +45,13 @@ const LEADING_NEWLINES_RE = /^\n*/;
 const TRAILING_NEWLINES_RE = /\n*$/;
 const BLANK_LINE_RE = /\n\n/g;
 const FENCE_RE = /^[ \t]*(`{3,}|~{3,})(.*)$/;
-const SPAN_BREAK_RE = /\n[ \t\r]*\n/y;
+const SPAN_BREAK_RE =
+  /[ \t\r]*\n|(?:^\uFEFF)? {0,3}(?:>[ \t]*|(?:[*+-]|\d{1,9}[.)])[ \t]+)*#{1,6}(?=[ \t\r\n]|$)/y;
+// Short empty comments (<!--> and <!--->) already end at their first >.
+const COMMENT_OPEN_RE = /<!--(?!-?>)/y;
+// Only quoted attribute values can contain a backtick or a literal >.
+const TAG_WITH_ATTRIBUTES_RE =
+  /<[A-Za-z][\w:-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)+\s*\/?>/y;
 const REGEXP_METACHAR_RE = /[.*+?^${}()|[\]\\]/g;
 
 // Containers nested deeper than this are left as raw text in their ancestor's
@@ -145,14 +151,22 @@ const findFences = (text: string): [number, number][] => {
   return fences;
 };
 
-// A backslash can escape the first backtick of an opener. Inside a code
-// span backslashes are literal, so a closer always uses the full run.
-const openerLength = (text: string, index: number, length: number): number => {
+const isEscaped = (text: string, index: number): boolean => {
   let escaped = false;
   for (let i = index - 1; text[i] === "\\"; i -= 1) {
     escaped = !escaped;
   }
-  return escaped ? length - 1 : length;
+  return escaped;
+};
+
+// A span cannot cross a blank line or either edge of an ATX heading.
+const breaksSpan = (text: string, newline: number): boolean => {
+  SPAN_BREAK_RE.lastIndex = newline + 1;
+  if (SPAN_BREAK_RE.test(text)) {
+    return true;
+  }
+  SPAN_BREAK_RE.lastIndex = text.lastIndexOf("\n", newline - 1) + 1;
+  return SPAN_BREAK_RE.test(text);
 };
 
 // At each possible opener, record the end of the next run of the same
@@ -173,21 +187,36 @@ const findCodeEnds = (text: string): Uint32Array => {
       continue;
     }
     i -= 1;
-    if (text[i] === "\n") {
-      SPAN_BREAK_RE.lastIndex = i;
-      if (SPAN_BREAK_RE.test(text)) {
-        next.clear();
-      }
+    if (text[i] === "\n" && breaksSpan(text, i)) {
+      next.clear();
     } else if (text[i] === "`") {
       const end = i + 1;
       while (text[i - 1] === "`") {
         i -= 1;
       }
-      ends[i] = next.get(openerLength(text, i, end - i)) ?? 0;
+      // Only the first backtick of an opener can be escaped. Backslashes
+      // inside a span are literal, so a closer always uses the full run.
+      const length = end - i - Number(isEscaped(text, i));
+      ends[i] = next.get(length) ?? 0;
       next.set(end - i, end);
     }
   }
   return ends;
+};
+
+const markupEndAt = (text: string, start: number, lastCommentEnd: number) => {
+  if (text[start] !== "<" || isEscaped(text, start)) {
+    return 0;
+  }
+  // Avoid rescanning the suffix for every unterminated comment opener.
+  COMMENT_OPEN_RE.lastIndex = start;
+  if (start + 4 <= lastCommentEnd && COMMENT_OPEN_RE.test(text)) {
+    return text.indexOf("-->", start + 4) + 3;
+  }
+  TAG_WITH_ATTRIBUTES_RE.lastIndex = start;
+  return TAG_WITH_ATTRIBUTES_RE.test(text)
+    ? TAG_WITH_ATTRIBUTES_RE.lastIndex
+    : 0;
 };
 
 const createInCode = (text: string) => {
@@ -197,12 +226,21 @@ const createInCode = (text: string) => {
   // Mark each fence or span in document order. The first matched opener
   // wins, so runs inside a span cannot open another one past its end.
   const ends = findCodeEnds(text);
+  const lastCommentEnd = text.lastIndexOf("-->");
   for (let start = 0; start < text.length; ) {
     const end = ends[start];
     if (end) {
       ends.fill(end, start, end);
+      start = end;
+      continue;
     }
-    start = end || start + 1;
+    // Only skip HTML outside code. A backtick in a comment or quoted
+    // attribute cannot open a span, but it can close one that started first.
+    const markupEnd = markupEndAt(text, start, lastCommentEnd);
+    if (markupEnd) {
+      ends.fill(0, start, markupEnd);
+    }
+    start = markupEnd || start + 1;
   }
   return (index: number): boolean => Boolean(ends[index]);
 };

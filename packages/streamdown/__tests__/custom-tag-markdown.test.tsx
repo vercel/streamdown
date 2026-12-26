@@ -38,6 +38,28 @@ describe("markdown inside custom tags (blank lines / block containers)", () => {
     expect(container.textContent).toContain("Finish.");
   });
 
+  it.each([
+    "# Heading `",
+    "<!-- ` -->",
+    '<br title="`" />',
+  ])("parses markdown inside a container after %s", (prefix) => {
+    const { container } = render(
+      <Streamdown
+        allowedTags={{ "ai-thinking": [] }}
+        components={{ "ai-thinking": AiThinking }}
+        mode="static"
+      >
+        {`${prefix}\n<ai-thinking>\n**bold** and \`code\`\n</ai-thinking>`}
+      </Streamdown>
+    );
+
+    const el = container.querySelector('[data-testid="ai-thinking"]');
+    expect(el?.querySelector('[data-streamdown="strong"]')?.textContent).toBe(
+      "bold"
+    );
+    expect(el?.querySelector("code")?.textContent).toBe("code");
+  });
+
   it("parses bold on the same line as the opening tag", () => {
     const { container } = render(
       <Streamdown
