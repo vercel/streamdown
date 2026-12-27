@@ -9,6 +9,7 @@ import {
   tableDataToCSV,
   tableDataToMarkdown,
   tableDataToTSV,
+  tableToHTML,
 } from "./utils";
 
 export interface TableCopyDropdownProps {
@@ -67,7 +68,7 @@ export const TableCopyDropdown = ({
 
       const clipboardItemData = new ClipboardItem({
         "text/plain": new Blob([content], { type: "text/plain" }),
-        "text/html": new Blob([tableElement.outerHTML], {
+        "text/html": new Blob([tableToHTML(tableElement)], {
           type: "text/html",
         }),
       });

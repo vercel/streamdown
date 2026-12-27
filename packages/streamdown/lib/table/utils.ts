@@ -228,6 +228,33 @@ const isAutolink = (text: string, href: string): boolean => {
   );
 };
 
+const getLinkHref = (link: Element): string | undefined => {
+  const href =
+    link.tagName === "A"
+      ? link.getAttribute("href")
+      : link.getAttribute("data-href");
+  return href && href !== "streamdown:incomplete-link" ? href : undefined;
+};
+
+export const tableToHTML = (table: HTMLTableElement): string => {
+  const copy = table.cloneNode(true) as HTMLTableElement;
+
+  for (const button of copy.querySelectorAll(
+    'button[data-streamdown="link"]'
+  )) {
+    const href = getLinkHref(button);
+    if (href) {
+      const anchor = document.createElement("a");
+      anchor.className = button.className;
+      anchor.setAttribute("href", href);
+      anchor.append(...button.childNodes);
+      button.replaceWith(anchor);
+    }
+  }
+
+  return copy.outerHTML;
+};
+
 // Serialises a link as `[text](href)`, so an export keeps the address and not
 // only the text. With link safety on, a link renders as a button that carries
 // its address in data-href. The text is escaped like any cell text, except for
@@ -235,11 +262,8 @@ const isAutolink = (text: string, href: string): boolean => {
 // own address (an autolink) already keeps it, and a link that is still
 // streaming in has no real address yet, so both are left as plain text.
 function linkToMarkdown(link: Element): string | undefined {
-  const href =
-    link.tagName === "A"
-      ? link.getAttribute("href")
-      : link.getAttribute("data-href");
-  if (!href || href === "streamdown:incomplete-link") {
+  const href = getLinkHref(link);
+  if (!href) {
     return;
   }
   const inner: CellText = { text: "", tokens: [] };
