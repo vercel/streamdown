@@ -22,6 +22,16 @@ describe("brackets inside math are not links", () => {
     expect(remend(text)).toBe(text);
   });
 
+  it("keeps a half-open interval in single-dollar math when inlineKatex is on", () => {
+    const text = String.raw`Range: $x \in [0,1)$`;
+    expect(remend(text, { inlineKatex: true })).toBe(text);
+    expect(remend(text, { inlineKatex: true, ...textOnly })).toBe(text);
+  });
+
+  it("still completes a link after a dollar amount when inlineKatex is off", () => {
+    expect(remend("Costs $5 see [docs")).toBe(`Costs $5 see [docs](${MARKER})`);
+  });
+
   it("never shows a link marker while a formula streams in", () => {
     const text =
       "Range:\n\n$$\nx \\in [0, 1) \\text{ and } \\mathbb{E}[X^2] = 1\n$$\n\nDone.";

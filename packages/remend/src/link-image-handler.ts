@@ -226,12 +226,22 @@ const opensCompleteLink = (
 
 // A "[" inside math, such as the interval [0, 1), is TeX and never gets a
 // link closer. Only math opened in the current block counts: a lone $$ in an
-// earlier paragraph must not stop links after it from healing.
-const isMathBracket = (scan: TextScan, i: number, blockStart: number) =>
-  inMathAt(scan, i - 1, false) && !inMathAt(scan, blockStart, false);
+// earlier paragraph must not stop links after it from healing. Single-dollar
+// math counts only when the caller opted in with inlineKatex.
+const isMathBracket = (
+  scan: TextScan,
+  i: number,
+  blockStart: number,
+  inlineMath: boolean
+) =>
+  inMathAt(scan, i - 1, inlineMath) && !inMathAt(scan, blockStart, inlineMath);
 
 // One healing step over the trailing incomplete link or image, if any
-const healTrailingLinkOrImage = (text: string, linkMode: LinkMode): string => {
+const healTrailingLinkOrImage = (
+  text: string,
+  linkMode: LinkMode,
+  inlineMath: boolean
+): string => {
   // Look for patterns like [text]( or ![text]( at the end of text
   // We need to handle nested brackets in the link text
 
@@ -286,7 +296,7 @@ const healTrailingLinkOrImage = (text: string, linkMode: LinkMode): string => {
       !(
         closesHere ||
         isInsideCodeBlock(text, i) ||
-        isMathBracket(scan, i, blockStart)
+        isMathBracket(scan, i, blockStart, inlineMath)
       )
     ) {
       const result = handleIncompleteText(
@@ -310,7 +320,11 @@ const healTrailingLinkOrImage = (text: string, linkMode: LinkMode): string => {
 // without a bound. Realistic nesting depth is single digits.
 const MAX_HEAL_PASSES = 32;
 
-const healLinksAndImages = (text: string, linkMode: LinkMode): string => {
+const healLinksAndImages = (
+  text: string,
+  linkMode: LinkMode,
+  inlineMath: boolean
+): string => {
   let current = text;
 
   // Removing a trailing incomplete image can expose another incomplete
@@ -321,7 +335,7 @@ const healLinksAndImages = (text: string, linkMode: LinkMode): string => {
   // is idempotent. Each step heals the innermost open construct, and the
   // pass bound keeps the loop finite.
   for (let pass = 0; pass < MAX_HEAL_PASSES; pass += 1) {
-    const next = healTrailingLinkOrImage(current, linkMode);
+    const next = healTrailingLinkOrImage(current, linkMode, inlineMath);
     if (next === current) {
       return next;
     }
@@ -338,9 +352,10 @@ const endsWithPlaceholder = (text: string): boolean =>
 export const handleIncompleteLinksAndImages = (
   text: string,
   linkMode: LinkMode = "protocol",
-  closeInlineCode = false
+  closeInlineCode = false,
+  inlineMath = false
 ): string => {
-  const healed = healLinksAndImages(text, linkMode);
+  const healed = healLinksAndImages(text, linkMode, inlineMath);
   if (healed !== text || !closeInlineCode || endsWithPlaceholder(text)) {
     return healed;
   }
@@ -359,6 +374,6 @@ export const handleIncompleteLinksAndImages = (
   if (closed === body) {
     return text;
   }
-  const relinked = healLinksAndImages(closed, linkMode);
+  const relinked = healLinksAndImages(closed, linkMode, inlineMath);
   return relinked === closed ? text : relinked + text.slice(body.length);
 };

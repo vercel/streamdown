@@ -333,7 +333,8 @@ const getEnabledBuiltInHandlers = (
               handleIncompleteLinksAndImages(
                 text,
                 linkMode,
-                emphasisFlags.inlineCode
+                emphasisFlags.inlineCode,
+                emphasisFlags.inlineMath
               ),
           },
           // Only use early return for protocol mode (text-only won't end with the marker)
