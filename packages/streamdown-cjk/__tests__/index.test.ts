@@ -738,6 +738,32 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     "見て **https://example.com/**.、次",
     "日本語版は **ここ https://example.com/**、次",
     "見て **foo `code` https://example.com/**、次",
+    "見て **A &amp; B https://example.com/**、次",
+    "見て **A \\* B https://example.com/**、次",
+    "見て &amp; **A &amp; B https://example.com/**、次",
+    "見て \\* **A \\* B https://example.com/**、次",
+    "見て **A \\*\\* B https://example.com/**、次",
+    "見て \\*\\*A &amp; B https://example.com/**、次",
+    "見て **A &#x2A; B https://example.com/**、次",
+    "見て **A &#42; B https://example.com/**、次",
+    "見て **A &ast; B https://example.com/**、次",
+    "見て &ast;&ast;A https://example.com/**、次",
+    "見て &#x2A;&#x2A;A https://example.com/**、次",
+    "見て **A &fjlig; B https://example.com/**、次",
+    "見て **A &#128512; B https://example.com/**、次",
+    "見て **A &notanentity; &amp; B https://example.com/**、次",
+    "見て &amp;amp; **A &amp;amp; B https://example.com/**、次",
+    "見て \\\\**A &amp; B https://example.com/**、次",
+    "見て __A &amp; B https://example.com/__、次",
+    "見て _A \\_ B https://example.com/_、次",
+    "見て ~~A &amp; B https://example.com/~~、次",
+    "見て ~A \\~ B https://example.com/~、次",
+    "見て ***A &amp; B https://example.com/***、次",
+    "見て ***A \\* B https://example.com/**、次",
+    "見て **A *B* &amp; C https://example.com/**、次",
+    "見て &amp; **A `code` &amp; B https://example.com/**、次",
+    "見て **A\n  B &amp; C https://example.com/**、次",
+    "> 見て **A\n> B &amp; C https://example.com/**、次",
     "[**https://example.com/**](https://example.com/)、次",
     "日本語版は **[https://example.com/](https://example.com/)**、英語版",
   ])("should parse %s like GFM does with a space before the punctuation", (markdown) => {
@@ -796,6 +822,18 @@ describe("Emphasis around autolinks before CJK punctuation", () => {
     );
     expect(render("見て \\**https://example.com/a**.、次")).toBe(
       'root(paragraph("見て *",emphasis(link<https://example.com/a>("https://example.com/a")),"*.、次"))'
+    );
+    expect(render("見て \\**A https://example.com/**、次")).toBe(
+      'root(paragraph("見て **A ",link<https://example.com/>("https://example.com/"),"**、次"))'
+    );
+    expect(render("見て \\**A &amp; B https://example.com/a**.、次")).toBe(
+      'root(paragraph("見て *",emphasis("A & B ",link<https://example.com/a>("https://example.com/a")),"*.、次"))'
+    );
+    expect(render("見て **A \\** B https://example.com/**、次")).toBe(
+      'root(paragraph("見て *",emphasis("A *")," B ",link<https://example.com/>("https://example.com/"),"**、次"))'
+    );
+    expect(render("見て **A \\** B https://example.com/a**.、次")).toBe(
+      'root(paragraph("見て ",emphasis(emphasis("A *")," B ",link<https://example.com/a>("https://example.com/a")),"*.、次"))'
     );
   });
 

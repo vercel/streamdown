@@ -82,6 +82,16 @@ const PUNCTUATION_PATTERN = /[\p{P}\p{S}]/u;
 const CJK_LETTER_PATTERN =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const ASCII_ALPHA_PATTERN = /[A-Za-z]/;
+const DECIMAL_CHAR_REF_PATTERN = /&#([0-9]{1,7});/y;
+const HEX_CHAR_REF_PATTERN = /&#[xX]([0-9A-Fa-f]{1,6});/y;
+const NAMED_CHAR_REF_PATTERN = /&[A-Za-z][A-Za-z0-9]{1,31};/y;
+const LINE_BREAK_PATTERN = /(\r\n|\r|\n)(?: {0,3}> ?)*[ \t]*/y;
+
+const isAsciiPunctuation = (code: number): boolean =>
+  (code >= 0x21 && code <= 0x2f) ||
+  (code >= 0x3a && code <= 0x40) ||
+  (code >= 0x5b && code <= 0x60) ||
+  (code >= 0x7b && code <= 0x7e);
 
 // If `value` ends with `&<ascii-alpha>;` at `end`, return the index of `&`.
 const trailingEntityStart = (
@@ -335,6 +345,378 @@ const wrapInDelimiters = (
   return { node: current[0], used };
 };
 
+interface DelimiterRun {
+  rawEnd: number;
+  rawStart: number;
+  textEnd: number;
+}
+
+type RawToken =
+  | { kind: "exact"; value: string }
+  | { kind: "run"; rawEnd: number; rawStart: number; value: string }
+  | { kind: "skip"; length: number }
+  | { kind: "namedRef"; ref: string };
+
+interface AlignFrame {
+  choiceIndex: number;
+  choices: number[];
+  runsLength: number;
+  textIdx: number;
+  tokIdx: number;
+}
+
+const matchCharRef = (
+  raw: string,
+  index: number
+): { rawLength: number; token: RawToken } | null => {
+  DECIMAL_CHAR_REF_PATTERN.lastIndex = index;
+  const dec = DECIMAL_CHAR_REF_PATTERN.exec(raw);
+  if (dec) {
+    const code = Number.parseInt(dec[1], 10);
+    return {
+      rawLength: dec[0].length,
+      token: {
+        kind: "skip",
+        length: code >= 0x1_00_00 && code <= 0x10_ff_ff ? 2 : 1,
+      },
+    };
+  }
+  HEX_CHAR_REF_PATTERN.lastIndex = index;
+  const hex = HEX_CHAR_REF_PATTERN.exec(raw);
+  if (hex) {
+    const code = Number.parseInt(hex[1], 16);
+    return {
+      rawLength: hex[0].length,
+      token: {
+        kind: "skip",
+        length: code >= 0x1_00_00 && code <= 0x10_ff_ff ? 2 : 1,
+      },
+    };
+  }
+  NAMED_CHAR_REF_PATTERN.lastIndex = index;
+  const named = NAMED_CHAR_REF_PATTERN.exec(raw);
+  if (named) {
+    return {
+      rawLength: named[0].length,
+      token: { kind: "namedRef", ref: named[0] },
+    };
+  }
+  return null;
+};
+
+const matchSoftBreak = (
+  raw: string,
+  index: number
+): { nextIndex: number; value: string } | null => {
+  let wsEnd = index;
+  while (wsEnd < raw.length && (raw[wsEnd] === " " || raw[wsEnd] === "\t")) {
+    wsEnd += 1;
+  }
+  if (wsEnd < raw.length && (raw[wsEnd] === "\r" || raw[wsEnd] === "\n")) {
+    LINE_BREAK_PATTERN.lastIndex = wsEnd;
+    const br = LINE_BREAK_PATTERN.exec(raw);
+    if (br) {
+      return { nextIndex: wsEnd + br[0].length, value: br[1] };
+    }
+  }
+  return wsEnd > index
+    ? { nextIndex: wsEnd, value: raw.slice(index, wsEnd) }
+    : null;
+};
+
+const tokenizeRaw = (raw: string, marker: string): RawToken[] => {
+  const tokens: RawToken[] = [];
+  let exactBuf = "";
+  const flushExact = () => {
+    if (exactBuf) {
+      tokens.push({ kind: "exact", value: exactBuf });
+      exactBuf = "";
+    }
+  };
+
+  for (let r = 0; r < raw.length; ) {
+    const ch = raw[r];
+    if (
+      ch === "\\" &&
+      r + 1 < raw.length &&
+      isAsciiPunctuation(raw.charCodeAt(r + 1))
+    ) {
+      exactBuf += raw[r + 1];
+      r += 2;
+      continue;
+    }
+    if (ch === marker) {
+      flushExact();
+      const rawStart = r;
+      while (r < raw.length && raw[r] === marker) {
+        r += 1;
+      }
+      tokens.push({
+        kind: "run",
+        rawEnd: r,
+        rawStart,
+        value: raw.slice(rawStart, r),
+      });
+      continue;
+    }
+    if (ch === "&") {
+      const refMatch = matchCharRef(raw, r);
+      if (refMatch) {
+        flushExact();
+        tokens.push(refMatch.token);
+        r += refMatch.rawLength;
+        continue;
+      }
+    }
+    const wsMatch = matchSoftBreak(raw, r);
+    if (wsMatch) {
+      exactBuf += wsMatch.value;
+      r = wsMatch.nextIndex;
+      continue;
+    }
+    exactBuf += ch === "\0" ? "\uFFFD" : ch;
+    r += 1;
+  }
+  flushExact();
+  return tokens;
+};
+
+const computeTokenBounds = (
+  tokens: RawToken[],
+  text: string,
+  hasLiteralAmp: boolean
+): { maxAfter: Int32Array; minAfter: Int32Array } => {
+  const count = tokens.length;
+  const minAfter = new Int32Array(count + 1);
+  const maxAfter = new Int32Array(count + 1);
+  const literalRefCache = new Map<string, boolean>();
+
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const token = tokens[i];
+    if (token.kind === "exact" || token.kind === "run") {
+      minAfter[i] = minAfter[i + 1] + token.value.length;
+      maxAfter[i] = maxAfter[i + 1] + token.value.length;
+    } else if (token.kind === "skip") {
+      minAfter[i] = minAfter[i + 1] + token.length;
+      maxAfter[i] = maxAfter[i + 1] + token.length;
+    } else {
+      let maxLen = 2;
+      if (hasLiteralAmp) {
+        let present = literalRefCache.get(token.ref);
+        if (present === undefined) {
+          present = text.includes(token.ref);
+          literalRefCache.set(token.ref, present);
+        }
+        if (present) {
+          maxLen = token.ref.length;
+        }
+      }
+      minAfter[i] = minAfter[i + 1] + 1;
+      maxAfter[i] = maxAfter[i + 1] + maxLen;
+    }
+  }
+  return { maxAfter, minAfter };
+};
+
+const matchDeterministicToken = (
+  token: Exclude<RawToken, { kind: "namedRef" }>,
+  text: string,
+  textIdx: number,
+  runs: DelimiterRun[]
+): number => {
+  if (token.kind === "skip") {
+    return textIdx + token.length;
+  }
+  if (!text.startsWith(token.value, textIdx)) {
+    return -1;
+  }
+  const nextIdx = textIdx + token.value.length;
+  if (token.kind === "run") {
+    runs.push({
+      rawEnd: token.rawEnd,
+      rawStart: token.rawStart,
+      textEnd: nextIdx,
+    });
+  }
+  return nextIdx;
+};
+
+const advanceDeterministic = (
+  tokens: RawToken[],
+  text: string,
+  minAfter: Int32Array,
+  maxAfter: Int32Array,
+  startTokIdx: number,
+  startTextIdx: number,
+  runs: DelimiterRun[]
+): { textIdx: number; tokIdx: number } | null => {
+  let tokIdx = startTokIdx;
+  let textIdx = startTextIdx;
+  while (tokIdx < tokens.length) {
+    const remaining = text.length - textIdx;
+    if (remaining < minAfter[tokIdx] || remaining > maxAfter[tokIdx]) {
+      return null;
+    }
+    const token = tokens[tokIdx];
+    if (token.kind === "namedRef") {
+      break;
+    }
+    textIdx = matchDeterministicToken(token, text, textIdx, runs);
+    if (textIdx === -1) {
+      return null;
+    }
+    tokIdx += 1;
+  }
+  return { textIdx, tokIdx };
+};
+
+const makeAlignFrame = (
+  token: RawToken,
+  tokIdx: number,
+  textIdx: number,
+  runsLength: number,
+  text: string,
+  hasLiteralAmp: boolean
+): AlignFrame | null => {
+  if (token.kind !== "namedRef") {
+    return null;
+  }
+  const choices = [1, 2];
+  if (hasLiteralAmp && text.startsWith(token.ref, textIdx)) {
+    choices.push(token.ref.length);
+  }
+  return { choiceIndex: 0, choices, runsLength, textIdx, tokIdx };
+};
+
+interface AlignState {
+  hasLiteralAmp: boolean;
+  maxAfter: Int32Array;
+  minAfter: Int32Array;
+  text: string;
+  tokens: RawToken[];
+}
+
+const alignFromNamedRef = (
+  state: AlignState,
+  firstFrame: AlignFrame,
+  runs: DelimiterRun[]
+): DelimiterRun[] | null => {
+  const { hasLiteralAmp, maxAfter, minAfter, text, tokens } = state;
+  const count = tokens.length;
+  const stride = text.length + 1;
+  const failed = new Set<number>();
+  const stack: AlignFrame[] = [firstFrame];
+
+  while (stack.length > 0) {
+    const frame = stack.at(-1);
+    if (!frame) {
+      break;
+    }
+    if (frame.choiceIndex >= frame.choices.length) {
+      failed.add(frame.tokIdx * stride + frame.textIdx);
+      stack.pop();
+      continue;
+    }
+    const step = frame.choices[frame.choiceIndex];
+    frame.choiceIndex += 1;
+    runs.length = frame.runsLength;
+
+    const nextTextIdx = frame.textIdx + step;
+    if (nextTextIdx > text.length) {
+      continue;
+    }
+    const next = advanceDeterministic(
+      tokens,
+      text,
+      minAfter,
+      maxAfter,
+      frame.tokIdx + 1,
+      nextTextIdx,
+      runs
+    );
+    if (!next) {
+      continue;
+    }
+    if (next.tokIdx === count) {
+      if (next.textIdx === text.length) {
+        return runs;
+      }
+      continue;
+    }
+    if (failed.has(next.tokIdx * stride + next.textIdx)) {
+      continue;
+    }
+    const nextFrame = makeAlignFrame(
+      tokens[next.tokIdx],
+      next.tokIdx,
+      next.textIdx,
+      runs.length,
+      text,
+      hasLiteralAmp
+    );
+    if (nextFrame) {
+      stack.push(nextFrame);
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Align a raw Markdown slice with the decoded text node value produced by
+ * remark/micromark, returning every unescaped `marker` run with its exact
+ * end index in `text`.
+ */
+const findUnescapedRuns = (
+  raw: string,
+  text: string,
+  marker: string
+): DelimiterRun[] | null => {
+  const tokens = tokenizeRaw(raw, marker);
+  const hasLiteralAmp = text.includes("&");
+  const { minAfter, maxAfter } = computeTokenBounds(
+    tokens,
+    text,
+    hasLiteralAmp
+  );
+  if (text.length < minAfter[0] || text.length > maxAfter[0]) {
+    return null;
+  }
+
+  const runs: DelimiterRun[] = [];
+  const initial = advanceDeterministic(
+    tokens,
+    text,
+    minAfter,
+    maxAfter,
+    0,
+    0,
+    runs
+  );
+  if (!initial) {
+    return null;
+  }
+  if (initial.tokIdx === tokens.length) {
+    return initial.textIdx === text.length ? runs : null;
+  }
+
+  const firstFrame = makeAlignFrame(
+    tokens[initial.tokIdx],
+    initial.tokIdx,
+    initial.textIdx,
+    runs.length,
+    text,
+    hasLiteralAmp
+  );
+  return firstFrame
+    ? alignFromNamedRef(
+        { hasLiteralAmp, maxAfter, minAfter, text, tokens },
+        firstFrame,
+        runs
+      )
+    : null;
+};
+
 interface OpenerScanContext {
   charAfterClosing: string;
   charBeforeClosing: string;
@@ -347,14 +729,50 @@ interface OpenerScanContext {
   source: string;
 }
 
-const findOpenerInText = (
-  sibling: Text,
+const tryOpenerRun = (
+  sourceRunStart: number,
+  sourceRunEnd: number,
+  textRunEnd: number,
+  text: string,
   nodeIndex: number,
-  cursor: number,
+  ctx: OpenerScanContext
+): { beforePrefix: string; node: PhrasingContent; used: number } | null => {
+  const opening = sourceRunEnd - sourceRunStart;
+  const charBefore = ctx.source[sourceRunStart - 1];
+  if (
+    opening <= 0 ||
+    !canOpenDelimiter(ctx.marker, charBefore, ctx.source[sourceRunEnd])
+  ) {
+    return null;
+  }
+  const innerText = text.slice(textRunEnd);
+  const innerChildren: PhrasingContent[] = [
+    ...(innerText ? [buildTrailingText(innerText)] : []),
+    ...ctx.siblings.slice(nodeIndex + 1, ctx.linkIndex),
+    ...ctx.content,
+  ];
+  const { node, used } = wrapInDelimiters(
+    innerChildren,
+    ctx.marker,
+    opening,
+    ctx.closingLength,
+    charBefore,
+    ctx.singleTilde,
+    ctx.charBeforeClosing,
+    ctx.charAfterClosing
+  );
+  return used > 0
+    ? { beforePrefix: text.slice(0, textRunEnd - used), node, used }
+    : null;
+};
+
+const findOpenerInPlainText = (
+  text: string,
+  rawStart: number,
+  nodeIndex: number,
   ctx: OpenerScanContext
 ): { beforePrefix: string; node: PhrasingContent; used: number } | null => {
   const { marker, source } = ctx;
-  const text = sibling.value;
   for (let i = text.length; i > 0; ) {
     if (text[i - 1] !== marker) {
       i -= 1;
@@ -364,45 +782,69 @@ const findOpenerInText = (
     while (runStart > 0 && text[runStart - 1] === marker) {
       runStart -= 1;
     }
-    const innerText = text.slice(i);
-    const sourceRunEnd = cursor - innerText.length;
-    if (
-      sourceRunEnd <= 0 ||
-      (innerText && source.slice(sourceRunEnd, cursor) !== innerText)
-    ) {
-      break;
-    }
+    const sourceRunEnd = rawStart + i;
     const opening = unescapedRunLength(
       source,
       sourceRunEnd,
       i - runStart,
       marker
     );
-    const charBefore = source[sourceRunEnd - opening - 1];
-    if (
-      opening > 0 &&
-      canOpenDelimiter(marker, charBefore, source[sourceRunEnd])
-    ) {
-      const innerChildren: PhrasingContent[] = [
-        ...(innerText ? [buildTrailingText(innerText)] : []),
-        ...ctx.siblings.slice(nodeIndex + 1, ctx.linkIndex),
-        ...ctx.content,
-      ];
-      const { node, used } = wrapInDelimiters(
-        innerChildren,
-        marker,
-        opening,
-        ctx.closingLength,
-        charBefore,
-        ctx.singleTilde,
-        ctx.charBeforeClosing,
-        ctx.charAfterClosing
-      );
-      if (used > 0) {
-        return { beforePrefix: text.slice(0, i - used), node, used };
-      }
+    const match = tryOpenerRun(
+      sourceRunEnd - opening,
+      sourceRunEnd,
+      i,
+      text,
+      nodeIndex,
+      ctx
+    );
+    if (match) {
+      return match;
     }
     i = runStart;
+  }
+  return null;
+};
+
+const findOpenerInText = (
+  sibling: Text,
+  nodeIndex: number,
+  cursor: number,
+  ctx: OpenerScanContext
+): { beforePrefix: string; node: PhrasingContent; used: number } | null => {
+  const { marker, source } = ctx;
+  const text = sibling.value;
+  const positionStart = sibling.position?.start.offset;
+  const rawStart = positionStart ?? cursor - text.length;
+  if (rawStart < 0 || rawStart > cursor) {
+    return null;
+  }
+  const raw = source.slice(rawStart, cursor);
+  if (!raw.includes(marker)) {
+    return null;
+  }
+  if (raw === text) {
+    return findOpenerInPlainText(text, rawStart, nodeIndex, ctx);
+  }
+  if (positionStart === undefined) {
+    return null;
+  }
+  const runs = findUnescapedRuns(raw, text, marker);
+  if (!runs) {
+    return null;
+  }
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    const run = runs[i];
+    const match = tryOpenerRun(
+      rawStart + run.rawStart,
+      rawStart + run.rawEnd,
+      run.textEnd,
+      text,
+      nodeIndex,
+      ctx
+    );
+    if (match) {
+      return match;
+    }
   }
   return null;
 };
