@@ -306,6 +306,17 @@ describe("table links in the HTML clipboard entry", () => {
     expect(copied.querySelector("td")?.textContent).toContain("a");
   });
 
+  it("should not turn a script address on an allowed raw button into an anchor", async () => {
+    const container = renderCell(
+      '<button data-streamdown="link" data-href="java&#10;script:alert(1)">x</button>',
+      { allowedTags: { button: ["data*"] } }
+    );
+    const copied = await copyTable(container);
+
+    expect(copied.querySelector("td button")).not.toBeNull();
+    expect(getHrefs(copied)).toEqual([]);
+  });
+
   it("should copy the table unchanged when link safety is off", async () => {
     const container = renderCell("[x](https://example.com/x)", {
       linkSafety: { enabled: false },

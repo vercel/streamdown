@@ -247,6 +247,9 @@ export const tableToHTML = (table: HTMLTableElement): string => {
       const anchor = document.createElement("a");
       anchor.className = button.className;
       anchor.setAttribute("href", href);
+      if (anchor.protocol === "javascript:") {
+        continue;
+      }
       anchor.append(...button.childNodes);
       button.replaceWith(anchor);
     }
