@@ -247,6 +247,23 @@ describe("streaming properties", () => {
     );
   }, 30_000);
 
+  it("preserves indented code on every cut", () => {
+    // The paragraph ends any list before it, which could claim the indent
+    const code = "Run this:\n\n    call(**kwargs, `rows[0\n\n\tfoo~1 $$";
+    fc.assert(
+      fc.property(
+        documentArbitrary,
+        documentArbitrary,
+        fc.nat(),
+        (before, after, cutSeed) => {
+          const doc = `${before}\n\n${code}\n\n${after}`;
+          assertStreamingSafe(doc.slice(0, cutSeed % (doc.length + 1)));
+        }
+      ),
+      { numRuns: 2000 }
+    );
+  }, 30_000);
+
   it("does not modify complete documents", () => {
     // Escape-oriented handlers (comparison operators, single tilde between
     // digits) intentionally rewrite complete text, so their trigger shapes
@@ -293,10 +310,8 @@ const underscoreRunArbitrary = fc
   })
   .map((tokens) => tokens.join(""));
 
-// Gaps outside this property: a closer appended after whitespace cannot
-// close, and remend does not recognize indented code blocks
+// Gap outside this property: a closer appended after whitespace cannot close
 const TRAILING_WHITESPACE = /\s$/;
-const INDENTED_CODE = /^ {4}/;
 
 const MARKER_PATTERN = /[_*]/g;
 // Closers, after the backslash that escapes a trailing backslash
@@ -339,9 +354,7 @@ describe("appended closers", () => {
   it("never appends an underscore closer that matches no opener", () => {
     fc.assert(
       fc.property(underscoreRunArbitrary, (prefix) => {
-        fc.pre(
-          !(TRAILING_WHITESPACE.test(prefix) || INDENTED_CODE.test(prefix))
-        );
+        fc.pre(!TRAILING_WHITESPACE.test(prefix));
         assertAppendedClosersMatch(prefix);
       }),
       { numRuns: Number(process.env.NUM_RUNS ?? 2000) }

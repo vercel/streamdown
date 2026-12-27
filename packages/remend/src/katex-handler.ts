@@ -1,4 +1,4 @@
-import { countDoublePairs, getScan, REGION } from "./scan";
+import { countDoublePairs, getScan, isCodeBlockAt, REGION } from "./scan";
 
 const countDollarPairs = (text: string): number => countDoublePairs(text, "$");
 
@@ -61,6 +61,11 @@ export const handleIncompleteBlockKatex = (text: string): string => {
 
 // Completes incomplete inline KaTeX formatting ($...$)
 export const handleIncompleteInlineKatex = (text: string): string => {
+  // A $ before a code block can't be closed from inside it
+  if (isCodeBlockAt(getScan(text), text.length - 1)) {
+    return text;
+  }
+
   const count = countSingleDollars(text);
 
   if (count % 2 === 1) {

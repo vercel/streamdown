@@ -394,15 +394,14 @@ describe("reference-style links and footnotes", () => {
 
 // 17. Indented code blocks
 describe("indented code blocks", () => {
-  it("should still close asterisks in indented text (not fenced)", () => {
-    // remend only tracks fenced code blocks, so indented code is treated as normal text
+  it("should not close asterisks in indented code", () => {
     expect(remend("    *asterisks in indented")).toBe(
-      "    *asterisks in indented*"
+      "    *asterisks in indented"
     );
   });
 
-  it("should close bold in indented text", () => {
-    expect(remend("    **bold in indented")).toBe("    **bold in indented**");
+  it("should not close bold in indented code", () => {
+    expect(remend("    **bold in indented")).toBe("    **bold in indented");
   });
 });
 

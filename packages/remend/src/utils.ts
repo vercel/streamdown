@@ -4,8 +4,8 @@ import {
   inHtmlTagAt,
   inLinkUrlAt,
   inMathAt,
+  isCodeBlockAt,
   isCompleteSpanAt,
-  isFenceAt,
 } from "./scan";
 
 const whitespaceCharPattern = /\s/;
@@ -34,7 +34,7 @@ export const isWordChar = (char: string): boolean => {
 };
 
 export const isWithinCodeBlock = (text: string, position: number): boolean =>
-  isFenceAt(getScan(text), position);
+  isCodeBlockAt(getScan(text), position);
 
 // Helper function to find the matching opening bracket for a closing bracket
 // Handles nested brackets correctly by searching backwards. Code spans bind
