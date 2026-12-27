@@ -1,6 +1,6 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
-import { Streamdown } from "../index";
+import { fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Streamdown, type StreamdownProps } from "../index";
 import {
   extractTableDataFromElement,
   tableDataToCSV,
@@ -185,5 +185,179 @@ describe("table links", () => {
     );
     expect(tableDataToCSV(data)).toBe("Item,Link\nDocs,[/docs](/docs)");
     expect(tableDataToTSV(data)).toBe("Item\tLink\nDocs\t[/docs](/docs)");
+  });
+});
+
+describe("table links in the HTML clipboard entry", () => {
+  const write = vi.fn();
+
+  beforeEach(() => {
+    write.mockReset().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { write } });
+    vi.stubGlobal(
+      "ClipboardItem",
+      class {
+        data: Record<string, Blob>;
+        constructor(data: Record<string, Blob>) {
+          this.data = data;
+        }
+      }
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const renderCell = (cell: string, props?: StreamdownProps) =>
+    render(<Streamdown {...props}>{`| Link |\n|---|\n| ${cell} |`}</Streamdown>)
+      .container;
+
+  const copyTable = async (root: Element, format = "Markdown") => {
+    fireEvent.click(
+      root.querySelector('button[title="Copy table"]') as HTMLButtonElement
+    );
+    fireEvent.click(
+      root.querySelector(
+        `button[title="Copy table as ${format}"]`
+      ) as HTMLButtonElement
+    );
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    const reader = new FileReader();
+    reader.readAsText(write.mock.calls[0][0][0].data["text/html"]);
+    await waitFor(() => expect(reader.result).not.toBeNull());
+    return new DOMParser().parseFromString(
+      reader.result as string,
+      "text/html"
+    );
+  };
+
+  const getHrefs = (copied: Document) =>
+    Array.from(copied.querySelectorAll("a"), (a) => a.getAttribute("href"));
+
+  it.each([
+    "Markdown",
+    "CSV",
+    "TSV",
+  ])("should copy a link behind link safety as an anchor for %s", async (format) => {
+    const container = renderCell("[Release notes](https://example.com/v1)");
+    const table = container.querySelector("table") as HTMLTableElement;
+    const rendered = table.outerHTML;
+    const copied = await copyTable(container, format);
+
+    expect(getHrefs(copied)).toEqual(["https://example.com/v1"]);
+    expect(copied.querySelector("a")?.textContent).toBe("Release notes");
+    expect(copied.querySelector("button")).toBeNull();
+    expect(table.outerHTML).toBe(rendered);
+  });
+
+  it("should copy header links and every link in a cell", async () => {
+    const { container } = render(
+      <Streamdown>
+        {
+          "| [Head](https://example.com/h) |\n|---|\n| [a](https://example.com/a), [b](mailto:b@example.com) |"
+        }
+      </Streamdown>
+    );
+    const copied = await copyTable(container);
+
+    expect(getHrefs(copied)).toEqual([
+      "https://example.com/h",
+      "https://example.com/a",
+      "mailto:b@example.com",
+    ]);
+    expect(copied.querySelector("td")?.textContent).toBe("a, b");
+  });
+
+  it("should keep formatting, code and images inside a copied link", async () => {
+    const container = renderCell(
+      "[**bold** `code` ![logo](https://example.com/logo.png)](https://example.com/x)"
+    );
+    const inner = container.querySelector(
+      'button[data-streamdown="link"]'
+    )?.innerHTML;
+    const copied = await copyTable(container);
+
+    expect(copied.querySelector("a")?.innerHTML).toBe(inner);
+    expect(copied.querySelector("a img")).not.toBeNull();
+    expect(copied.querySelector("a code")?.textContent).toBe("code");
+  });
+
+  it("should copy the address exactly as the renderer accepted it", async () => {
+    const container = renderCell(
+      "[x](<https://example.com/a (1)?q=\"1\"&r='2'&s=é>)"
+    );
+    const accepted = container
+      .querySelector('button[data-streamdown="link"]')
+      ?.getAttribute("data-href");
+    const copied = await copyTable(container);
+
+    expect(accepted).toContain("&");
+    expect(getHrefs(copied)).toEqual([accepted]);
+  });
+
+  it("should not turn an incomplete or a blocked link into an anchor", async () => {
+    const container = renderCell(
+      "[a](streamdown:incomplete-link) [b](javascript:alert%281%29)"
+    );
+    const copied = await copyTable(container);
+
+    expect(getHrefs(copied)).toEqual([]);
+    expect(copied.querySelector("td")?.textContent).toContain("a");
+  });
+
+  it("should not turn a script address on an allowed raw button into an anchor", async () => {
+    const container = renderCell(
+      '<button data-streamdown="link" data-href="java&#10;script:alert(1)">x</button>',
+      { allowedTags: { button: ["data*"] } }
+    );
+    const copied = await copyTable(container);
+
+    expect(copied.querySelector("td button")).not.toBeNull();
+    expect(getHrefs(copied)).toEqual([]);
+  });
+
+  it("should copy the table unchanged when link safety is off", async () => {
+    const container = renderCell("[x](https://example.com/x)", {
+      linkSafety: { enabled: false },
+    });
+    const copied = await copyTable(container);
+
+    expect(copied.querySelector("table")?.outerHTML).toBe(
+      container.querySelector("table")?.outerHTML
+    );
+  });
+
+  it("should copy a custom link component unchanged", async () => {
+    const container = renderCell("[x](https://example.com/x)", {
+      components: {
+        a: ({ children, href }) => (
+          <button data-href={href} type="button">
+            {children}
+          </button>
+        ),
+      },
+    });
+    const copied = await copyTable(container);
+
+    expect(copied.querySelector("table")?.outerHTML).toBe(
+      container.querySelector("table")?.outerHTML
+    );
+  });
+
+  it("should copy anchors from the fullscreen table", async () => {
+    const container = renderCell("[x](https://example.com/x)");
+    fireEvent.click(
+      container.querySelector(
+        'button[title="View fullscreen"]'
+      ) as HTMLButtonElement
+    );
+    const overlay = document.querySelector(
+      '[data-streamdown="table-fullscreen"]'
+    ) as HTMLElement;
+
+    expect(getHrefs(await copyTable(overlay))).toEqual([
+      "https://example.com/x",
+    ]);
   });
 });
