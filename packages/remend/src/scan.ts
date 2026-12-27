@@ -322,11 +322,12 @@ const INDENTED_LINE_HINT = /(?:^|\n)(?: {4}| {0,3}\t)/;
 const INDENTED_LINE = /^(?: {4}| {0,3}\t)/;
 const UNINDENTED_LINE = /^[^ \t]/;
 const TAG_LINE = /^[ \t]*<[\w!/?-]/;
-// A list marker or footnote label, whose content may be indented on later lines
+// A list marker or footnote label, whose content may be indented on later lines.
+// The first star of a thematic break like * * * is not a marker.
 const CONTAINER_LINE =
-  /^[ \t>]*(?:(?:[-+*]|\d{1,9}[.)])(?:[ \t\r]|$)|\[\^[^\]\s]+\]:)/;
+  /^[ \t>]*(?!(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,})\r?$)(?:(?:[-+*]|\d{1,9}[.)])(?:[ \t\r]|$)|\[\^[^\]\s]+\]:)/;
 const HEADING_OR_BREAK =
-  /^ {0,3}(?:#{1,6}(?:[ \t\r]|$)|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})\r?$)/;
+  /^(?: {0,3}>)* {0,3}(?:#{1,6}(?:[ \t\r]|$)|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})\r?$)/;
 const DISPLAY_MATH_DELIMITER = /\$\$|\\[[\]]/g;
 
 const isInDisplayMathAfter = (line: string, inMath: boolean): boolean => {

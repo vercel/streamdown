@@ -343,4 +343,12 @@ describe("dollar signs inside code", () => {
       "```\nprice = $5\n```\n_hello_"
     );
   });
+
+  it.each([
+    "It costs $5:\n\n```sh\n",
+    "It costs $5:\n\n```sh\necho hi",
+    "It costs $5:\n\n```sh\necho hi\n```",
+  ])("should not close an earlier $ inside a fence: %j", (text) => {
+    expect(remend(text, { inlineKatex: true })).toBe(text);
+  });
 });

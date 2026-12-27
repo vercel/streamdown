@@ -23,6 +23,11 @@ describe("indented code blocks", () => {
   it.each([
     ["a heading", "# Usage\n    f(**kwargs"],
     ["a thematic break", "---\n    f(**kwargs"],
+    ["a spaced break of stars", "* * *\n\n    f(**kwargs"],
+    ["a spaced break of dashes", "- - -\n\n    f(**kwargs"],
+    ["a quoted break", "> * * *\n    f(**kwargs"],
+    ["a quoted heading", "> # Usage\n    f(**kwargs"],
+    ["a list that a spaced break has ended", "- a\n\n* * *\n\n    f(**kwargs"],
     ["a fence", "```\ncode\n```\n    f(**kwargs"],
     ["a list that prose has ended", "- item\n\nprose\n\n    f(**kwargs"],
     ["a list that a fence has ended", "- a\n\n```\nb\n```\n\n    f(**kwargs"],
@@ -50,6 +55,14 @@ describe("indented code blocks", () => {
     expect(remend("    kill $$\n\n$$\nx^2")).toBe("    kill $$\n\n$$\nx^2\n$$");
   });
 
+  it("should not close an earlier $ inside the block", () => {
+    const text = "It costs $5:\n\n    echo $HOME";
+    expect(remend(text, { inlineKatex: true })).toBe(text);
+    expect(remend(`${text}\n    ls`, { inlineKatex: true })).toBe(
+      `${text}\n    ls`
+    );
+  });
+
   it("should report the lines as code", () => {
     const text = "Run this:\n\n    ls\n\nDone";
     expect(isWithinCodeBlock(text, text.indexOf("ls"))).toBe(true);
@@ -65,6 +78,8 @@ describe("indented text that is not code", () => {
     ["a nested item", "- item\n    - **bold"],
     ["an indented marker", "    - **bold"],
     ["an item after a lazy line", "- item\nlazy\n\n    **bold"],
+    ["an item with a spaced break", "- a\n  * * *\n\n    **bold"],
+    ["an item that starts with a break", "- * * *\n\n    **bold"],
     ["an item with a fence", "- ```\n  code\n  ```\n\n    **bold"],
     ["a quoted item", "> - item\n>\n>     **bold"],
     ["a footnote", "[^1]: note\n\n    **bold"],
