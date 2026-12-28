@@ -207,6 +207,13 @@ describe.each([
     expect(detect("````identifier```more```` مرحبا")).toBe("rtl");
   });
 
+  it("ignores a fence example inside inline code before trailing whitespace", () => {
+    const line = "(```` ```javascript ````) مرحبا";
+    for (const ending of ["", "\n", "\r\n", "\n \n"]) {
+      expect(detect(line + ending)).toBe("rtl");
+    }
+  });
+
   it("keeps text after unmatched runs and skips later complete spans", () => {
     expect(detect("``identifier` مرحبا")).toBe("ltr");
     expect(detect("`identifier`` مرحبا")).toBe("ltr");

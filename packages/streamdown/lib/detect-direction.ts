@@ -137,7 +137,7 @@ const stripHtmlComments = (text: string): string => {
 const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
   // A single line has no closing fence. Preserve full inline delimiter runs.
   const withoutCode = stripInlineCode(
-    text.includes("\n") || text.includes("\r") ? stripFencedCode(text) : text
+    /[\r\n]/u.test(text.trimEnd()) ? stripFencedCode(text) : text
   );
   const stripped = stripHtmlComments(withoutCode)
     .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s(?:"[^"]*"|'[^']*'|[^"'<>])*)?>/g, "") // HTML / custom tags
