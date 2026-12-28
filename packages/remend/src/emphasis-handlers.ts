@@ -138,6 +138,34 @@ const opensBeforeClosingPunctuation = (text: string, run: MarkerRun): boolean =>
 const followsEscapedMarker = (text: string, run: MarkerRun): boolean =>
   text[run.index - 1] === run.marker && isEscaped(text, run.index - 1);
 
+const closingFor: Record<string, string> = {
+  "(": ")",
+  "[": "]",
+  "{": "}",
+  "（": "）",
+  "「": "」",
+  "『": "』",
+  "“": "”",
+  "‘": "’",
+  '"': '"',
+  "'": "'",
+};
+
+// A marker alone between brackets or quotes, like (*) or COUNT(*), names the
+// symbol. A straight quote only opens at the start of a word or after a
+// bracket, so that the closing quote in "a"**"b isn't read as an opening one.
+const isEnclosed = (text: string, run: MarkerRun): boolean => {
+  const before = text[run.index - 1] ?? "";
+  if (closingFor[before] !== text[run.index + run.length]) {
+    return false;
+  }
+  if (before !== '"' && before !== "'") {
+    return true;
+  }
+  const beforeQuote = text[run.index - 2] ?? " ";
+  return isWhitespaceChar(beforeQuote) || "([{".includes(beforeQuote);
+};
+
 // Authors close emphasis on the line that opens it, so an opener whose line
 // ended open is usually code written outside a fence, like char *name
 const contentPattern = /\S/g;
@@ -159,6 +187,7 @@ const isGated = (text: string, run: MarkerRun, gates: GateContext): boolean =>
   (run.marker === "_" && run.length >= 4) ||
   opensColdInWord(text, run, gates) ||
   opensBeforeClosingPunctuation(text, run) ||
+  isEnclosed(text, run) ||
   followsEscapedMarker(text, run);
 
 interface HealContext {
