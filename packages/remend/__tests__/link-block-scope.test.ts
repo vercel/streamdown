@@ -32,6 +32,12 @@ describe("link healing stays in the last inline block", () => {
     expect(remend("- item [one\n- item two")).toBe("- item [one\n- item two");
     expect(remend("# Title [x\nBody text")).toBe("# Title [x\nBody text");
     expect(remend("| a [b | c |\n| d | e")).toBe("| a [b | c |\n| d | e");
+    expect(remend("a | b\n--- | ---\nc [d | e\nf | g")).toBe(
+      "a | b\n--- | ---\nc [d | e\nf | g"
+    );
+    expect(remend("> a | b\n> --- | ---\n> c [d | e\nText")).toBe(
+      "> a | b\n> --- | ---\n> c [d | e\nText"
+    );
   });
 
   it("still heals an incomplete link in the current block", () => {
@@ -50,6 +56,26 @@ describe("link healing stays in the last inline block", () => {
     expect(remend("- item [link\n  continues")).toBe(
       "- item [link\n  continues](streamdown:incomplete-link)"
     );
+  });
+
+  it("still heals a link over two lines that aren't table rows", () => {
+    for (const text of [
+      "Text\n--- | ---\nSee [the\ndocs",
+      "- Item\na | b\n--- | ---\nSee [the\ndocs",
+      "- | a | b |\n  | --- | --- |\n  | c | d |\nSee [the\ndocs",
+      "- Item\n\n  a | b\n  --- | ---\n  c | d\nSee [the\ndocs",
+      "- x\n  - a | b\n    --- | ---\n    c | d\n  See [the\n  docs",
+      "> - a | b\n>   --- | ---\n>   c | d\n> See [the\n> docs",
+    ]) {
+      expect(remend(text)).toBe(`${text}](streamdown:incomplete-link)`);
+    }
+  });
+
+  it("still heals a link over two lines after a table without leading pipes", () => {
+    for (const next of ["\n", "# Title\n", "- ", "> "]) {
+      const text = `a | b\n--- | ---\nc | d\n${next}See [the\ndocs`;
+      expect(remend(text)).toBe(`${text}](streamdown:incomplete-link)`);
+    }
   });
 
   it("leaves earlier brackets alone in text-only mode", () => {
