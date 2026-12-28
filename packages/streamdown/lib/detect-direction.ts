@@ -8,6 +8,8 @@ const RTL_PATTERN = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 
 const LETTER_PATTERN = /\p{L}/u;
 
+const LINE_BREAK_PATTERN = /[\r\n]/u;
+
 const FENCE_MARKERS = ["```", "~~~"] as const;
 const FENCE_LENGTH = 3;
 
@@ -137,7 +139,7 @@ const stripHtmlComments = (text: string): string => {
 const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
   // A single line has no closing fence. Preserve full inline delimiter runs.
   const withoutCode = stripInlineCode(
-    /[\r\n]/u.test(text.trimEnd()) ? stripFencedCode(text) : text
+    LINE_BREAK_PATTERN.test(text.trimEnd()) ? stripFencedCode(text) : text
   );
   const stripped = stripHtmlComments(withoutCode)
     .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s(?:"[^"]*"|'[^']*'|[^"'<>])*)?>/g, "") // HTML / custom tags
