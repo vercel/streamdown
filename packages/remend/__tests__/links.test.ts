@@ -16,6 +16,45 @@ describe("link handling", () => {
     expect(remend(text)).toBe(text);
   });
 
+  it.each([
+    '[Shortcuts](/help "Press [ to go back")',
+    "![Keyboard](/keys.png 'Press [ to go back')",
+    "[Search](/search?q=[)",
+    "[bad](not valid [Help](a\\([)",
+    "[bad](not valid [Help](<a([>)",
+    '[bad](not valid [Help](u "Press ( [")',
+    '[Help](/help "Press \\[ to go back")',
+    '[Help](/help "Press [\nto go back")',
+    '[![Keyboard](/keys.png "Press [")](/help)',
+  ])("leaves brackets in a complete destination or title alone: %s", (text) => {
+    expect(remend(text)).toBe(text);
+    expect(remend(text, { linkMode: "text-only" })).toBe(text);
+  });
+
+  it("heals a later link without changing the image title", () => {
+    const prefix = '![Keyboard](/keys.png "Press [") and ';
+    expect(remend(`${prefix}[more`)).toBe(
+      `${prefix}[more](streamdown:incomplete-link)`
+    );
+    expect(remend(`${prefix}[more`, { linkMode: "text-only" })).toBe(
+      `${prefix}more`
+    );
+  });
+
+  it("keeps looking for open brackets after an invalid destination", () => {
+    expect(remend("[a](bad input [next (x)")).toBe(
+      "[a](bad input [next (x)](streamdown:incomplete-link)"
+    );
+  });
+
+  it("matches an unfinished outer link across a bracket in an image title", () => {
+    const image = '![Keyboard](/keys.png "Press ]")';
+    expect(remend(`[${image}](/hel`)).toBe(
+      `[${image}](streamdown:incomplete-link)`
+    );
+    expect(remend(`[${image}](/hel`, { linkMode: "text-only" })).toBe(image);
+  });
+
   it("should handle multiple complete links", () => {
     const text = "[link1](url1) and [link2](url2)";
     expect(remend(text)).toBe(text);

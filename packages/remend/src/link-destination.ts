@@ -1,6 +1,6 @@
 // Real URLs stay far below this. Past it we fall back to "any ) closes the
 // link", which keeps every scan bounded however adversarial the input is.
-const MAX_DESTINATION_SCAN = 2048;
+export const MAX_DESTINATION_SCAN = 2048;
 
 // Scan results that aren't positions
 const OPEN = -1; // ran out of scanned text: the link may still be streaming
