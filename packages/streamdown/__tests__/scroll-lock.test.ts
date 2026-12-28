@@ -36,9 +36,53 @@ describe("scroll-lock reference counting", () => {
   it("does not go below zero on extra unlock", async () => {
     const { unlockBodyScroll } = await import("../lib/scroll-lock");
 
-    // Unlock without any prior lock — should stay ""
     unlockBodyScroll();
     expect(document.body.style.overflow).toBe("");
+
+    document.body.style.overflow = "hidden";
+    unlockBodyScroll();
+    expect(document.body.style.overflow).toBe("hidden");
+  });
+
+  it("restores the host page's overflow after the last overlay closes", async () => {
+    const { lockBodyScroll, unlockBodyScroll } = await import(
+      "../lib/scroll-lock"
+    );
+    const { style } = document.body;
+    style.overflow = "scroll";
+
+    lockBodyScroll();
+    lockBodyScroll();
+    unlockBodyScroll();
+    expect(style.overflow).toBe("hidden");
+
+    unlockBodyScroll();
+    expect(style.overflow).toBe("scroll");
+
+    style.overflow = "auto";
+    lockBodyScroll();
+    unlockBodyScroll();
+    expect(style.overflow).toBe("auto");
+  });
+
+  it("preserves an individual overflow axis and unrelated style updates", async () => {
+    const { lockBodyScroll, unlockBodyScroll } = await import(
+      "../lib/scroll-lock"
+    );
+    const { style } = document.body;
+    style.overflowY = "scroll";
+    try {
+      lockBodyScroll();
+      style.color = "red";
+      unlockBodyScroll();
+
+      expect(style.overflowX).toBe("");
+      expect(style.overflowY).toBe("scroll");
+      expect(style.color).toBe("red");
+    } finally {
+      style.overflowY = "";
+      style.color = "";
+    }
   });
 
   it("fully unwinds nested locks", async () => {
