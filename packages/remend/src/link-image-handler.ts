@@ -227,14 +227,18 @@ const opensCompleteLink = (
 // A "[" inside math, such as the interval [0, 1), is TeX and never gets a
 // link closer. Only math opened in the current block counts: a lone $$ in an
 // earlier paragraph must not stop links after it from healing. Single-dollar
-// math counts only when the caller opted in with inlineKatex.
+// math counts only when the caller opted in with inlineKatex. A
+// "[" right after an opening $ has math only from itself on. The "[" of a \[
+// opener is a delimiter, not a bracket inside math.
 const isMathBracket = (
   scan: TextScan,
   i: number,
   blockStart: number,
   inlineMath: boolean
 ) =>
-  inMathAt(scan, i - 1, inlineMath) && !inMathAt(scan, blockStart, inlineMath);
+  inMathAt(scan, i, inlineMath) &&
+  (inMathAt(scan, i - 1, inlineMath) || scan.text[i - 1] === "$") &&
+  !inMathAt(scan, blockStart, inlineMath);
 
 // One healing step over the trailing incomplete link or image, if any
 const healTrailingLinkOrImage = (

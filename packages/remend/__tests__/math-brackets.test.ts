@@ -23,9 +23,11 @@ describe("brackets inside math are not links", () => {
   });
 
   it("keeps a half-open interval in single-dollar math when inlineKatex is on", () => {
-    const text = String.raw`Range: $x \in [0,1)$`;
-    expect(remend(text, { inlineKatex: true })).toBe(text);
-    expect(remend(text, { inlineKatex: true, ...textOnly })).toBe(text);
+    for (const text of [String.raw`Range: $x \in [0,1)$`, "Range: $[0,1)$"]) {
+      expect(remend(text, { inlineKatex: true })).toBe(text);
+      expect(remend(text, { inlineKatex: true, ...textOnly })).toBe(text);
+    }
+    expect(remend("Range: $[0,1", { inlineKatex: true })).toBe("Range: $[0,1$");
   });
 
   it("still completes a link after a dollar amount when inlineKatex is off", () => {
@@ -64,6 +66,14 @@ describe("links around math heal as before", () => {
   it("completes a link that follows a formula", () => {
     expect(remend("$$x \\in [0, 1)$$ see [the docs")).toBe(
       `$$x \\in [0, 1)$$ see [the docs](${MARKER})`
+    );
+  });
+
+  it("completes a link right after single-dollar math when inlineKatex is on", () => {
+    const text = "Area $x$[the docs";
+    expect(remend(text, { inlineKatex: true })).toBe(`${text}](${MARKER})`);
+    expect(remend(text, { inlineKatex: true, ...textOnly })).toBe(
+      "Area $x$the docs"
     );
   });
 
