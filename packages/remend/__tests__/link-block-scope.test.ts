@@ -58,6 +58,19 @@ describe("link healing stays in the last inline block", () => {
     );
   });
 
+  it("still heals a link over two lines that aren't table rows", () => {
+    for (const text of [
+      "Text\n--- | ---\nSee [the\ndocs",
+      "- Item\na | b\n--- | ---\nSee [the\ndocs",
+      "- | a | b |\n  | --- | --- |\n  | c | d |\nSee [the\ndocs",
+      "- Item\n\n  a | b\n  --- | ---\n  c | d\nSee [the\ndocs",
+      "- x\n  - a | b\n    --- | ---\n    c | d\n  See [the\n  docs",
+      "> - a | b\n>   --- | ---\n>   c | d\n> See [the\n> docs",
+    ]) {
+      expect(remend(text)).toBe(`${text}](streamdown:incomplete-link)`);
+    }
+  });
+
   it("still heals a link over two lines after a table without leading pipes", () => {
     for (const next of ["\n", "# Title\n", "- ", "> "]) {
       const text = `a | b\n--- | ---\nc | d\n${next}See [the\ndocs`;

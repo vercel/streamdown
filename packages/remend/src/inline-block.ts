@@ -36,16 +36,27 @@ const startsEmptyItem = (
       prefix.quoteDepth === 0 &&
       prefix.contentStart === lineStart));
 
+// Where the list item around a new block has its text. A line that continues a
+// paragraph says nothing about it, since it can be left of its own item.
+const itemIndentAt = (prefix: ContainerPrefix, itemIndent: number): number =>
+  prefix.listIndent || Math.min(itemIndent, prefix.indent);
+
 // Rows can leave out the leading pipe, so a table shows by the delimiter row
-// under its header. After it, every line up to the next block is a row.
+// under its header. After it, every line up to the next block is a row, unless
+// it's left of the list item the table is in.
 const isInTable = (
   content: string,
   prefix: ContainerPrefix,
-  above: { hasText: boolean; inTable: boolean; quoteDepth: number }
+  above: {
+    hasPipe: boolean;
+    inTable: boolean;
+    itemIndent: number;
+    quoteDepth: number;
+  }
 ): boolean =>
-  above.hasText &&
-  (above.inTable || tableDelimiterPattern.test(content)) &&
+  (above.inTable || (above.hasPipe && tableDelimiterPattern.test(content))) &&
   prefix.listIndent === 0 &&
+  prefix.indent >= above.itemIndent &&
   prefix.quoteDepth === above.quoteDepth &&
   !headingPattern.test(content);
 
@@ -56,8 +67,10 @@ const isInTable = (
 export const findInlineBlockStart = (scan: TextScan): number => {
   const { text } = scan;
   let start = 0;
+  let itemIndent = 0;
   let quoteDepth = 0;
   let endsBlock = false;
+  let hasPipe = false;
   let inTable = false;
   let paragraph: Paragraph = "none";
 
@@ -70,10 +83,12 @@ export const findInlineBlockStart = (scan: TextScan): number => {
     const prefix = skipContainerPrefix(text, lineStart, lineEnd);
     const content = text.slice(prefix.contentStart, lineEnd).trim();
     inTable = isInTable(content, prefix, {
-      hasText: start < lineStart,
+      hasPipe,
       inTable,
+      itemIndent,
       quoteDepth,
     });
+    hasPipe = content.includes("|");
     const isOneLine =
       inTable || headingPattern.test(content) || content.startsWith("|");
 
@@ -93,6 +108,8 @@ export const findInlineBlockStart = (scan: TextScan): number => {
     ) {
       start = next;
       endsBlock = false;
+      hasPipe = false;
+      inTable = false;
       paragraph = "none";
     } else if (
       endsBlock ||
@@ -103,8 +120,10 @@ export const findInlineBlockStart = (scan: TextScan): number => {
     ) {
       start = prefix.contentStart;
       endsBlock = isOneLine;
+      itemIndent = itemIndentAt(prefix, itemIndent);
       paragraph = endsBlock ? "none" : paragraphIn(prefix);
     } else if (paragraph === "none") {
+      itemIndent = itemIndentAt(prefix, itemIndent);
       paragraph = paragraphIn(prefix);
     }
     quoteDepth = prefix.quoteDepth;
