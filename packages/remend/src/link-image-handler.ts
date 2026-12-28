@@ -1,9 +1,12 @@
 import { isInsideCodeBlock } from "./code-block-utils";
 import { findInlineBlockStart } from "./inline-block";
 import { handleIncompleteInlineCode } from "./inline-code-handler";
-import { findLinkClose } from "./link-destination";
+import {
+  findLinkClose,
+  MAX_DESTINATION_SCAN,
+  resolveLinkClose,
+} from "./link-destination";
 import { getScan, isCompleteSpanAt, isFenceAt, type TextScan } from "./scan";
-import { findMatchingOpeningBracket } from "./utils";
 
 export type LinkMode = "protocol" | "text-only";
 
@@ -18,24 +21,8 @@ const handleIncompleteUrl = (
   text: string,
   lastParenIndex: number,
   linkMode: LinkMode,
-  blockStart: number
-): string | null => {
-  if (findLinkClose(text, lastParenIndex + 1) !== -1) {
-    return null;
-  }
-
-  // We have an incomplete URL like [text](partial-url
-  // Now find the matching opening bracket for the ] before (
-  const openBracketIndex = findMatchingOpeningBracket(text, lastParenIndex);
-
-  // The link text must start in the same block as its "]("
-  if (
-    openBracketIndex < blockStart ||
-    isInsideCodeBlock(text, openBracketIndex)
-  ) {
-    return null;
-  }
-
+  openBracketIndex: number
+): string => {
   // Check if there's a ! before the [
   const isImage = openBracketIndex > 0 && text[openBracketIndex - 1] === "!";
   const startIndex = isImage ? openBracketIndex - 1 : openBracketIndex;
@@ -62,32 +49,92 @@ const handleIncompleteUrl = (
 // probes below are O(1). Re-running findMatchingClosingBracket for every "["
 // would make nested brackets quadratic.
 interface BracketIndex {
-  // Matching "]" for each "[" outside complete code spans, or -1. Same rules
-  // as findMatchingClosingBracket: brackets inside complete spans don't count.
-  // Callers only look up brackets outside code, which are always indexed.
+  // A positive index is a matching "]", -1 is unmatched and 0 is literal.
   closeOf: Int32Array;
   // Last "]" and ")" anywhere in the raw text, or -1
   lastClose: number;
+  // Matching "[" for the final "](", or -1.
+  lastLabelStart: number;
   lastParen: number;
 }
 
-const indexBrackets = (text: string, scan: TextScan): BracketIndex => {
-  const closeOf = new Int32Array(text.length).fill(-1);
+// When a bare destination is still streaming, another "](" can start
+// inside it. Match the parentheses once so those starts don't each scan
+// the same suffix. After whitespace or "<", leave titles and angle
+// destinations to the full parser.
+const unclosedBareParens = (text: string, start: number): Set<number> => {
   const open: number[] = [];
-  for (let i = 0; i < text.length; i += 1) {
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === "\\") {
+      i += 1;
+    } else if (char === "(") {
+      open.push(i);
+    } else if (char === ")") {
+      open.pop();
+    } else if ("< \t\r\n".includes(char)) {
+      open.length = 0;
+    }
+  }
+  return new Set(open);
+};
+
+const indexBrackets = (
+  text: string,
+  scan: TextScan,
+  blockStart: number,
+  lastParenIndex: number
+): BracketIndex => {
+  const closeOf = new Int32Array(text.length);
+  const lastParen = text.lastIndexOf(")");
+  let lastLabelStart = -1;
+  let nextParen = -1;
+  let unclosed: Set<number> | undefined;
+  const open: number[] = [];
+  for (let i = blockStart; i < text.length; i += 1) {
     if (isCompleteSpanAt(scan, i)) {
       continue;
     }
     if (text[i] === "[") {
+      closeOf[i] = -1;
       open.push(i);
-    } else if (text[i] === "]" && open.length > 0) {
-      closeOf[open.pop() as number] = i;
+      continue;
+    }
+    if (text[i] !== "]" || open.length === 0) {
+      continue;
+    }
+    const start = open.pop() as number;
+    closeOf[start] = i;
+    if (i === lastParenIndex) {
+      lastLabelStart = start;
+    }
+
+    if (text[i + 1] !== "(" || lastParen < i + 2 || unclosed?.has(i + 1)) {
+      continue;
+    }
+    // Reuse the next ")" so a run of unclosed destinations doesn't scan
+    // the full lookahead window from every "](".
+    if (nextParen < i + 2) {
+      nextParen = text.indexOf(")", i + 2);
+    }
+    if (nextParen > i + 1 + MAX_DESTINATION_SCAN) {
+      continue;
+    }
+    // Brackets in a destination or title are literal, even in an image
+    // nested inside a link. Falling back to any later ")" here could hide
+    // an unrelated bracket after malformed input.
+    const end = resolveLinkClose(text, i + 1, () => -1);
+    if (end !== -1) {
+      i = end;
+    } else {
+      unclosed ??= unclosedBareParens(text, i + 1);
     }
   }
   return {
     closeOf,
+    lastLabelStart,
     lastClose: text.lastIndexOf("]"),
-    lastParen: text.lastIndexOf(")"),
+    lastParen,
   };
 };
 
@@ -100,31 +147,12 @@ const findFirstIncompleteBracket = (
   brackets: BracketIndex
 ): number => {
   for (let j = blockStart; j < maxPos; j++) {
-    if (text[j] === "[" && !isInsideCodeBlock(text, j)) {
-      // Skip if it's an image
-      if (j > 0 && text[j - 1] === "!") {
-        continue;
-      }
-      // Check if this [ has a matching ]
-      const closingIdx = brackets.closeOf[j];
-      if (closingIdx === -1) {
-        // This is an incomplete [
-        return j;
-      }
-      // This [ is complete, check if it's a full link [text](url)
-      // Only search for ")" when one exists; each search is bounded and
-      // ends at the link's own ")", which j then skips past
-      if (
-        closingIdx + 1 < text.length &&
-        text[closingIdx + 1] === "(" &&
-        brackets.lastParen >= closingIdx + 2
-      ) {
-        const linkClose = findLinkClose(text, closingIdx + 1);
-        if (linkClose !== -1) {
-          // Skip past this complete link
-          j = linkClose;
-        }
-      }
+    if (
+      brackets.closeOf[j] === -1 &&
+      text[j - 1] !== "!" &&
+      !isInsideCodeBlock(text, j)
+    ) {
+      return j;
     }
   }
   // Fallback: the bracket at maxPos is always incomplete by contract
@@ -231,30 +259,31 @@ const healTrailingLinkOrImage = (text: string, linkMode: LinkMode): string => {
 
   // Start from the end and look for ]( pattern
   const lastParenIndex = text.lastIndexOf("](");
+  const brackets = indexBrackets(text, scan, blockStart, lastParenIndex);
   if (
-    lastParenIndex >= blockStart &&
-    !isInsideCodeBlock(text, lastParenIndex)
+    brackets.lastLabelStart !== -1 &&
+    !isInsideCodeBlock(text, lastParenIndex) &&
+    !isInsideCodeBlock(text, brackets.lastLabelStart) &&
+    findLinkClose(text, lastParenIndex + 1) === -1
   ) {
-    const result = handleIncompleteUrl(
+    return handleIncompleteUrl(
       text,
       lastParenIndex,
       linkMode,
-      blockStart
+      brackets.lastLabelStart
     );
-    if (result !== null) {
-      return result;
-    }
   }
 
-  // Then check for incomplete link text: [partial-text without closing ]
-  // Search backwards for an opening bracket that doesn't have a matching closing bracket
-  const brackets = indexBrackets(text, scan);
+  // Search backwards for an unmatched opener in the last block.
   let enclosesLink = false;
   for (
     let i = text.lastIndexOf("[");
     i >= blockStart;
     i = i === 0 ? -1 : text.lastIndexOf("[", i - 1)
   ) {
+    if (brackets.closeOf[i] === 0) {
+      continue;
+    }
     // An unclosed backtick renders as text, so a link after one still counts
     const isLink = !(
       (i > 0 && text[i - 1] === "!") ||
