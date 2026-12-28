@@ -103,12 +103,13 @@ const findFirstIncompleteBracket = (
   text: string,
   maxPos: number,
   blockStart: number,
-  brackets: BracketIndex
+  brackets: BracketIndex,
+  isMath: (position: number) => boolean
 ): number => {
   for (let j = blockStart; j < maxPos; j++) {
     if (text[j] === "[" && !isInsideCodeBlock(text, j)) {
-      // Skip if it's an image
-      if (j > 0 && text[j - 1] === "!") {
+      // Skip if it's an image, or belongs to a formula
+      if ((j > 0 && text[j - 1] === "!") || isMath(j)) {
         continue;
       }
       // Check if this [ has a matching ]
@@ -143,7 +144,8 @@ const handleIncompleteText = (
   i: number,
   linkMode: LinkMode,
   blockStart: number,
-  brackets: BracketIndex
+  brackets: BracketIndex,
+  isMath: (position: number) => boolean
 ): string | null => {
   // Check if there's a ! before it
   const isImage = i > 0 && text[i - 1] === "!";
@@ -167,7 +169,8 @@ const handleIncompleteText = (
         text,
         i,
         blockStart,
-        brackets
+        brackets,
+        isMath
       );
       return (
         text.substring(0, firstIncomplete) + text.substring(firstIncomplete + 1)
@@ -196,7 +199,8 @@ const handleIncompleteText = (
         text,
         i,
         blockStart,
-        brackets
+        brackets,
+        isMath
       );
       return (
         text.substring(0, firstIncomplete) + text.substring(firstIncomplete + 1)
@@ -275,6 +279,8 @@ const healTrailingLinkOrImage = (
   // Then check for incomplete link text: [partial-text without closing ]
   // Search backwards for an opening bracket that doesn't have a matching closing bracket
   const brackets = indexBrackets(text, scan);
+  const isMath = (position: number) =>
+    isMathBracket(scan, position, blockStart, inlineMath);
   let enclosesLink = false;
   for (
     let i = text.lastIndexOf("[");
@@ -296,19 +302,14 @@ const healTrailingLinkOrImage = (
     const closesHere = isLink && opensCompleteLink(text, i, brackets);
     enclosesLink ||= closesHere;
     // A math bracket still takes part in the bracket matching above
-    if (
-      !(
-        closesHere ||
-        isInsideCodeBlock(text, i) ||
-        isMathBracket(scan, i, blockStart, inlineMath)
-      )
-    ) {
+    if (!(closesHere || isInsideCodeBlock(text, i) || isMath(i))) {
       const result = handleIncompleteText(
         text,
         i,
         linkMode,
         blockStart,
-        brackets
+        brackets,
+        isMath
       );
       if (result !== null) {
         return result;

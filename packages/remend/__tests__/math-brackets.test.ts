@@ -69,6 +69,15 @@ describe("links around math heal as before", () => {
     );
   });
 
+  it("keeps the formula's bracket when text-only mode drops a later link's", () => {
+    expect(remend("$$x \\in [0, 1)$$ see [the docs", textOnly)).toBe(
+      "$$x \\in [0, 1)$$ see the docs"
+    );
+    expect(
+      remend("Area $[0,1)$[the docs", { inlineKatex: true, ...textOnly })
+    ).toBe("Area $[0,1)$the docs");
+  });
+
   it("completes a link right after single-dollar math when inlineKatex is on", () => {
     const text = "Area $x$[the docs";
     expect(remend(text, { inlineKatex: true })).toBe(`${text}](${MARKER})`);
