@@ -9,6 +9,9 @@ const headingPattern = /^#{1,6}(?:[ \t]|$)/;
 const thematicBreakPattern =
   /^(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const setextUnderlinePattern = /^(?:=+|-+)[ \t]*$/;
+// The row between a table's header and its other rows
+const tableDelimiterPattern =
+  /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?$/;
 const emptyItemPattern = /^(?:[*+-]|\d{1,9}[.)])$/;
 // The setext handler's zero-width space after a streaming dash stands in for
 // the list item or thematic break that dash usually starts
@@ -33,6 +36,19 @@ const startsEmptyItem = (
       prefix.quoteDepth === 0 &&
       prefix.contentStart === lineStart));
 
+// Rows can leave out the leading pipe, so a table shows by the delimiter row
+// under its header. After it, every line up to the next block is a row.
+const isInTable = (
+  content: string,
+  prefix: ContainerPrefix,
+  above: { hasText: boolean; inTable: boolean; quoteDepth: number }
+): boolean =>
+  above.hasText &&
+  (above.inTable || tableDelimiterPattern.test(content)) &&
+  prefix.listIndent === 0 &&
+  prefix.quoteDepth === above.quoteDepth &&
+  !headingPattern.test(content);
+
 /**
  * Index where the text's last inline block starts, since emphasis never
  * pairs across paragraphs, list items, headings, table rows or code blocks
@@ -42,6 +58,7 @@ export const findInlineBlockStart = (scan: TextScan): number => {
   let start = 0;
   let quoteDepth = 0;
   let endsBlock = false;
+  let inTable = false;
   let paragraph: Paragraph = "none";
 
   for (let lineStart = 0; lineStart <= text.length; ) {
@@ -52,6 +69,13 @@ export const findInlineBlockStart = (scan: TextScan): number => {
     const next = lineEnd + 1;
     const prefix = skipContainerPrefix(text, lineStart, lineEnd);
     const content = text.slice(prefix.contentStart, lineEnd).trim();
+    inTable = isInTable(content, prefix, {
+      hasText: start < lineStart,
+      inTable,
+      quoteDepth,
+    });
+    const isOneLine =
+      inTable || headingPattern.test(content) || content.startsWith("|");
 
     // The unterminated last line is where the paragraph keeps streaming
     if (lineEnd === text.length && content === "") {
@@ -75,11 +99,10 @@ export const findInlineBlockStart = (scan: TextScan): number => {
       prefix.listIndent > 0 ||
       prefix.quoteDepth > quoteDepth ||
       dashPlaceholderPattern.test(content) ||
-      headingPattern.test(content) ||
-      content.startsWith("|")
+      isOneLine
     ) {
       start = prefix.contentStart;
-      endsBlock = headingPattern.test(content) || content.startsWith("|");
+      endsBlock = isOneLine;
       paragraph = endsBlock ? "none" : paragraphIn(prefix);
     } else if (paragraph === "none") {
       paragraph = paragraphIn(prefix);

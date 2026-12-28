@@ -9,7 +9,8 @@ import { isWithinMathBlock } from "./utils";
 const incompleteHtmlTagPattern = /<[a-zA-Z/][^>]*$/;
 
 // Matches an open tag that ends inside a quoted attribute value
-const openAttributeValuePattern = /<[a-zA-Z][^<>]*=\s*(?:"[^"]*|'[^']*)$/;
+const openAttributeValuePattern =
+  /<[a-zA-Z](?:[^<>"']|"[^"]*"|'[^']*')*=\s*(?:"[^"]*|'[^']*)$/;
 
 const tagNameStartPattern = /[a-zA-Z/]/;
 

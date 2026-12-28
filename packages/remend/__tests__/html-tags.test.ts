@@ -103,6 +103,7 @@ describe("incomplete HTML tag stripping", () => {
       "- loop while i<n\n- then stop",
       "# When x<y\nBody text",
       "| a<b | c |\n| d | e |",
+      "Name | Rule\n--- | ---\nA | a<b\nB | keep",
       "Hello <div\n\nNext paragraph",
     ]) {
       expect(remend(text)).toBe(text);
@@ -118,6 +119,9 @@ describe("incomplete HTML tag stripping", () => {
 
   it("should strip a tag whose attribute value has lines that look like blocks", () => {
     expect(remend('See <chart\n  items="\n    - one\n    - two')).toBe("See");
+    expect(remend(`See <chart x="a<b" y='c<d' items="\n- one\n- two`)).toBe(
+      "See"
+    );
     expect(remend('When a<b holds.\n\nSee <chart note="Total\n| net')).toBe(
       "When a<b holds.\n\nSee"
     );
