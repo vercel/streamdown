@@ -27,12 +27,13 @@ export const CodeBlockCopyButton = ({
   ...props
 }: CodeBlockCopyButtonProps & { code?: string }) => {
   const cn = useCn();
-  const [isCopied, setIsCopied] = useState(false);
-  const timeoutRef = useRef(0);
+  const [copiedCode, setCopiedCode] = useState<string>();
+  const latestWrite = useRef(0);
   const { code: contextCode } = useCodeBlockContext();
   const { isAnimating } = useContext(StreamdownContext);
   const t = useTranslations();
   const code = propCode ?? contextCode;
+  const isCopied = copiedCode === code;
 
   const copyToClipboard = async () => {
     if (typeof window === "undefined" || !navigator?.clipboard?.writeText) {
@@ -42,25 +43,26 @@ export const CodeBlockCopyButton = ({
 
     try {
       if (!isCopied) {
+        const write = ++latestWrite.current;
         await navigator.clipboard.writeText(code);
-        setIsCopied(true);
+        // A slower write for the previous snippet can finish after this one.
+        if (write === latestWrite.current) {
+          setCopiedCode(code);
+        }
         onCopy?.();
-        timeoutRef.current = window.setTimeout(
-          () => setIsCopied(false),
-          timeout
-        );
       }
     } catch (error) {
       onError?.(error as Error);
     }
   };
 
-  useEffect(
-    () => () => {
-      window.clearTimeout(timeoutRef.current);
-    },
-    []
-  );
+  useEffect(() => {
+    if (copiedCode === undefined) {
+      return;
+    }
+    const timer = window.setTimeout(() => setCopiedCode(undefined), timeout);
+    return () => window.clearTimeout(timer);
+  }, [copiedCode, timeout]);
 
   const icons = useIcons();
   const Icon = isCopied ? icons.CheckIcon : icons.CopyIcon;

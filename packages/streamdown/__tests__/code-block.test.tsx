@@ -3,7 +3,7 @@ import path from "node:path";
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { StreamdownContext } from "../index";
+import { Streamdown, StreamdownContext } from "../index";
 import { CodeBlock } from "../lib/code-block";
 import { CodeBlockCopyButton } from "../lib/code-block/copy-button";
 
@@ -59,6 +59,45 @@ describe("CodeBlockCopyButton", () => {
       );
       expect(onCopy).toHaveBeenCalled();
     });
+  });
+
+  it("lets the user copy updated code before the previous confirmation expires", async () => {
+    const block = (code: string) => (
+      <Streamdown>{`~~~js\n${code}\n~~~`}</Streamdown>
+    );
+    const { getByRole, queryByRole, rerender } = render(block("first"));
+    const copy = () => getByRole("button", { name: "Copy Code" });
+
+    await act(() => {
+      fireEvent.click(copy());
+    });
+    expect(getByRole("status").textContent).toBe("Copied");
+
+    rerender(block("second"));
+    expect(queryByRole("status")).toBeNull();
+    await act(() => {
+      fireEvent.click(copy());
+    });
+    expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(2);
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith("second\n");
+  });
+
+  it("keeps the current confirmation if the previous write finishes last", async () => {
+    const first = Promise.withResolvers<void>();
+    vi.mocked(navigator.clipboard.writeText).mockReturnValueOnce(first.promise);
+    const { getByRole, rerender } = render(
+      <CodeBlockCopyButton code="first" />
+    );
+
+    fireEvent.click(getByRole("button"));
+    rerender(<CodeBlockCopyButton code="second" />);
+    await act(() => {
+      fireEvent.click(getByRole("button"));
+    });
+    await act(() => {
+      first.resolve();
+    });
+    expect(getByRole("status").textContent).toBe("Copied");
   });
 
   it("should show check icon after copying", async () => {
