@@ -202,7 +202,8 @@ export const PanZoom = ({
 
   // On touch, an up/down swipe over an inline diagram scrolls the page, and only
   // a sideways one pans. Once zoomed in, a finger pans in every direction.
-  const touchScrollsPage = !fullscreen && zoom <= baseZoom;
+  // Half a step of tolerance, because zooming in and back out can round up.
+  const touchScrollsPage = !fullscreen && zoom < baseZoom + zoomStep / 2;
 
   const applyFit = useCallback(
     (nextContentSize: { height: number; width: number }) => {

@@ -435,6 +435,22 @@ describe("PanZoom pointer interactions", () => {
       expect(content.style.transform).toContain("translate(10px, 50px)");
     });
 
+    it("should scroll the page again after zooming in and back out", () => {
+      const { container, getByTitle } = render(
+        <PanZoom initialZoom={0.3} minZoom={0.1}>
+          <div>Content</div>
+        </PanZoom>
+      );
+      const content = container.querySelector(
+        '[role="application"]'
+      ) as HTMLElement;
+      fireEvent.click(getByTitle("Zoom in"));
+      expect(content.style.touchAction).toBe("none");
+      // 0.3 + 0.1 - 0.1 is 0.30000000000000004
+      fireEvent.click(getByTitle("Zoom out"));
+      expect(content.style.touchAction).toBe("pan-y");
+    });
+
     it("should pan in every direction in fullscreen", () => {
       const { content, touch } = setup(true);
       expect(content.style.touchAction).toBe("none");
