@@ -1,5 +1,161 @@
 # streamdown
 
+## 2.8.4
+
+### Patch Changes
+
+- 91c047d: Keep bold, italic and strikethrough around a bare URL followed by CJK punctuation. `**https://example.com/**、続き` now links to `https://example.com/` in bold instead of linking to `https://example.com/**` with the asterisks showing, and `~https://example.com/~、続き` is struck through unless `singleTilde` is `false`. remend gets an opt-in `cjkAutolinkBoundary` option that ends bare URLs at the same CJK punctuation, which Streamdown turns on with `plugins.cjk`, so streaming no longer adds a closing `**` that turns the rest of the text bold. Without the option remend follows GFM and keeps URLs going past CJK punctuation.
+- 718fc55: Keep code blocks marked as incomplete while streaming until their real closing fence arrives, and stop treating triple backtick inline code as an open code block.
+- 4ca8fae: Stop the image download button from saving the server's error page as an image when the request fails, for example when a signed link has expired. The image now opens in a new tab instead, as it already does for CORS errors.
+- 1722241: Keep one copy of the TeX source for each rendered formula when copying or downloading a table. Markdown exports keep formulas as `$$...$$` math so they render again, while CSV and TSV exports hold the plain TeX.
+- fe6449c: Keep code blocks and tables in place when a footnote or link definition arrives late in a stream.
+- 4ddd5b9: fix(mermaid): show the render error even when a last valid SVG is kept
+
+  - Surface the current render error alongside the last valid diagram instead of silently hiding it, so readers can tell a chart edit broke the diagram
+  - Keep showing the last valid SVG (no flicker), only the full-page error view is reserved for when there is nothing valid to fall back on
+  - A custom `errorComponent` can now render inline above a still-visible diagram, not just as a full replacement; it receives a new `hasFallback` prop so it can render a more compact variant in that case
+  - The default inline banner now has its own "Retry" action, since the diagram below it is known to be stale
+
+- 4114dc2: Avoid quadratic scans in hardened Mermaid source sanitization on long runs of blank lines or Unicode line separators (`\u2028`, `\u2029`). Comment and style statement matching no longer lets leading whitespace span line terminators.
+- 7329420: Apply `rehype-harden` URL restrictions and caller `urlTransform` callbacks to Mermaid diagrams. Fenced `mermaid` blocks are rendered in the browser and bypassed `allowedImagePrefixes`/`allowedLinkPrefixes` and `urlTransform`, so a diagram could load an image from any origin (`<img>` in an HTML label, an `@{ img: "..." }` shape, CSS in `themeCSS`) without a click. When a `rehype-harden` entry restricts URLs or `urlTransform` is provided, HTML labels are turned off (and cannot be turned back on from inside the diagram), disallowed image shapes and CSS are removed from the source in linear time (with a 50,000-character source limit) before `mermaid.render()` runs, and the rendered SVG is checked before it is displayed or downloaded. Set `mermaid={{ unsecureRawMermaidRender: true }}` to opt out.
+- 6a675eb: Keep nested tables inside their parent cell when copying or downloading a table, without duplicating headers, rows, or columns.
+- 78135a7: Declare `@types/react` as an optional peer dependency. The published types import from `react`, so package managers that keep packages outside the project, such as pnpm with `virtualStoreType: global`, need it to link the React types next to `streamdown`.
+- 57f40c2: Keep code blocks and tables pinned to the bottom when the last rows arrive as streaming ends.
+- bd44aba: Keep Markdown processor caches separate for different Unified plugin presets, including nested plugins and their options. Components using different presets no longer reuse each other's rendering behavior.
+- 6bd65dd: Keep tables and code blocks scrolling in Strict Mode and respect readers who scroll up just before a stream ends.
+- 787ef9b: Preserve whitespace after empty list markers and add opt-in `pendingInlineMarkers` handling to hold ambiguous emphasis openers during streaming. Streamdown reveals remaining literal markers when `isAnimating` becomes false.
+- 537b583: Display streamed code while syntax highlighting loads and preserve the colors of existing tokens.
+- df229c0: Keep a streaming paragraph on one side with `dir="auto"`. While `isAnimating` is true, the block that is still arriving takes its direction from its first letter, so text that mixes RTL and LTR words no longer jumps from side to side as tokens arrive. Once the block is finished it uses the letter count as before, so a paragraph that starts with an English word but is mostly Persian or Arabic can switch to RTL once, when it finishes.
+- f9b0e57: Keep emoji and combining marks together during streaming animations.
+- Updated dependencies [91c047d]
+- Updated dependencies [787ef9b]
+- Updated dependencies [034e965]
+- Updated dependencies [63d4fbd]
+  - remend@1.5.3
+
+## 2.8.3
+
+### Patch Changes
+
+- 16f379e: Add a `singleTilde` option to `createCjkPlugin`. Set it to `false` to keep `~text~` literal while still rendering `~~text~~` as strikethrough. Streamdown applies the explicit setting to directly registered GFM plugins so they do not parse single tildes as strikethrough when disabled. Omitting the option preserves existing behavior.
+- 46bb046: Strip fenced code in `detectTextDirection` with a linear scan instead of a backreference regex (CodeQL `js/polynomial-redos`). Output is unchanged.
+- 6058d2a: Apply changes to `urlTransform`, `allowElement`, `allowedElements`, `disallowedElements`, `unwrapDisallowed` and `remarkRehypeOptions` when the Markdown content stays the same, in both `static` and `streaming` modes.
+- 1a0dc8a: Require `rehype-harden` 1.1.11 or later in the 1.x line. Keep showing the loading placeholder while an image is streaming, including for custom `img` renderers.
+- 9c2445d: Add a `streamdown/core` entry that does not import `rehype-raw` (and its `hast-util-raw`/`parse5` dependencies), so apps that never render raw HTML no longer bundle them. The `streamdown` entry is unchanged and still renders raw HTML by default. Raw HTML detection no longer imports `rehype-raw`; to use `rehype-raw` with `streamdown/core`, register it with `registerRawHtmlPlugin`.
+
+## 2.8.2
+
+### Patch Changes
+
+- e02f33e: Stop wrapping blocks in a `display: contents` element when `dir` is set in streaming mode. An explicit `dir` is now applied to the root container, matching static mode, and `dir="auto"` applies the detected direction directly to the rendered block elements (including standalone images and tables), so block spacing, first/last-child margins and the caret position match the output without `dir`.
+- 167e32f: Apply changes to `mermaid`, `controls`, `portal`, `remarkPlugins`, `rehypePlugins`, `allowedTags`, `caret`, `icons`, `parseIncompleteMarkdown`, `remend`, `BlockComponent` and `parseMarkdownIntoBlocksFn` when the Markdown content stays the same.
+- 825735d: Raise minimum versions of runtime dependencies (`marked`, `tailwind-merge`, `decode-named-character-reference`, `mdast-util-gfm-autolink-literal`, `katex`, `mermaid`).
+- 7174102: Respect `prefers-reduced-motion: reduce` in the streaming animation. `slideUp`, `blurIn` and custom animations now fall back to the opacity-only `fadeIn`, so words no longer move or blur for users who asked for less motion.
+- fc2b4f5: Keep link addresses when a table is copied or downloaded. A link in a cell is exported as `[text](href)` in Markdown, CSV and TSV, including links rendered behind link safety, which now carry their address in `data-href`. Autolinks keep reading as their own address, and a link that is still streaming in stays plain text. A literal ! immediately before a link is escaped so the export is not read as an image, and a link whose label is a path or bare domain keeps its href.
+- 49c4b53: Preserve pending and active word animations across streaming updates instead of setting their duration to zero before they finish. Apply the same timing to list markers, task checkboxes, images, and horizontal rules.
+
+  Allow finite text animations to finish after streaming stops before removing their wrappers. Cleanup follows browser animation completion, including cancellation, rather than using a fixed timeout.
+
+  Discard animation history for removed blocks and reset the timeline when content is cleared, so the first words of a replay animate again instead of appearing instantly.
+
+  Exclude parser-generated layout whitespace from animation offsets so new words inside lists receive their fade and tight-to-loose list transitions preserve existing text history. Source whitespace remains counted.
+
+  Animate fenced code as one unit on the shared timeline, preserving its fade while code and syntax highlighting update. Code blocks are now rendered inside an unstyled wrapper `<div>` that carries the fade; selectors that relied on the code block being a direct child of its parent may need updating.
+
+  When streaming stops, `data-sd-animate` spans are now removed after their running animations finish rather than on the same render.
+
+  Use one timestamp per render pass when scheduling blocks, so parsing time cannot let later blocks overtake earlier text.
+
+- Updated dependencies [9819146]
+- Updated dependencies [652b321]
+  - remend@1.5.2
+
+## 2.8.1
+
+### Patch Changes
+
+- 0cd0c44: Correct the formatting and lint commands in the contributing guide.
+- b266322: Fix table copy and download losing content: images are copied as Markdown (`![alt](src)`) whether or not they loaded, body-row `<th>` cells are kept, and tables without a header row copy with an empty header row instead of an empty string. Image alt text and sources are escaped so they render back unchanged, and literal image syntax in a cell is never mistaken for a real image.
+- e715020: Normalize all image alt text line endings when exporting Markdown tables so bare carriage returns cannot inject content outside the image and table cell.
+- 80d2335: Only rewrite `#` links to the `user-content-` prefix when their target id was clobbered, so hash-route and same-page links to ids the host app owns keep working.
+- 61bac79: Harden Mermaid inline SVG size normalization so replacement patterns in diagram content are not expanded.
+- cb65880: Reuse the document-wide HTML ID lookup across streaming blocks to avoid quadratic ID copying and processor cache-key serialization while preserving sanitized fragment links.
+- 147f339: Mermaid diagrams no longer zoom on a plain mouse wheel when their zoom controls are hidden (`controls.mermaid.panZoom: false`), so the page scrolls past them. Ctrl + wheel and trackpad pinch still zoom.
+- ae65f5b: Neutralize spreadsheet formula prefixes in CSV and TSV table exports, including column headers, body-row headers, and data cells. Prefix potentially executable values with an apostrophe before delimiter escaping, including formulas hidden behind leading whitespace or control characters. Markdown exports and the source table data remain unchanged.
+- 340bbea: Prevent oversized Markdown table copy/download from freezing the browser by preflighting a 100,000-cell budget (including padded body cells and synthetic headers/separators), a 100,000-row limit, and a conservative 5,000,000-code-unit output estimate before serialization. Preserve explicit empty-cell padding for short rows. Oversized exports report an error through the controls' existing `onError` callbacks instead of producing a partial export.
+- Updated dependencies [46c12c4]
+- Updated dependencies [44edda9]
+- Updated dependencies [3934920]
+- Updated dependencies [44edda9]
+  - remend@1.5.1
+
+## 2.8.0
+
+### Minor Changes
+
+- 8b0ca9f: feat: add `codeBlockRawLanguages` option to render selected code fence languages (e.g. ASCII / box-drawing diagrams) verbatim as monospace text without syntax highlighting
+
+### Patch Changes
+
+- d1c8d66: Keep callback options isolated between Markdown processors so custom handlers and plugin callbacks render the correct content across Streamdown instances.
+- 4e2c00a: Match code block languages case-insensitively when picking the download file extension, so `Python` downloads as `file.py`, and fall back to `.txt` for names like `constructor` instead of reading them from the object prototype.
+- a9fb2a2: Keep blank lines inside fenced code blocks in custom tags instead of rendering `<!---->` placeholders in the code.
+- b3394d2: Close fullscreen tables, fullscreen Mermaid diagrams and the link safety modal on Escape when focus is on a control inside them.
+- ae6fa3b: Support `exactOptionalPropertyTypes`: add `| undefined` to optional props in the public types so possibly-`undefined` values can be forwarded to `<Streamdown>` and `remend` without type errors
+- 5f28ada: Update custom component renderers when the components prop changes without changing the Markdown content.
+- 19f2dea: Move focus into the table and Mermaid fullscreen dialogs when they open, keep Tab inside them, and return focus to the fullscreen button when they close. The link safety modal now does the same, returning focus to the link, so it stays reachable by keyboard when opened from a fullscreen table.
+- 096a06b: ### Pass the original thrown value to the Mermaid `errorComponent` as an optional `cause` prop, so custom error components can read structured parser details such as the Jison `hash` without re-parsing the chart.
+  - Add an optional `cause?: unknown` property to `MermaidErrorComponentProps`.
+  - Preserve the original thrown error in the Mermaid rendering failure result.
+  - Forward the original error object to custom error components without losing parser-specific details.
+  - Maintain backward compatibility with existing custom error components.
+  - Enable access to structured Jison and Langium parser errors without performing an additional parse.
+- c4cccb5: Stop treating self-closing custom tags as containers: they no longer turn later blank lines into `<!---->`, which split loose lists, or pair with a later closing tag. Leave a custom tag that follows text on its line as inline HTML, so a line break inside it no longer moves its body out of the tag.
+- ff3ff7f: Avoid quadratic newline scanning when preprocessing many inline custom-tag pairs on a single line, preventing rendering stalls for untrusted Markdown with allowedTags enabled.
+- 8aaf182: fix: use logical Tailwind classes (`ps-*`, `border-s-*`, `text-start`, `start-*`, `end-*`, `ms-*`) instead of physical left/right classes so layout mirrors in RTL text. `cn` now treats logical and physical utilities on the same axis as conflicting, so a consumer `className="pl-8"` still overrides the built-in padding. The code block keeps physical classes because it is pinned `dir="ltr"`.
+- 1c5a7f0: Forward `controls.mermaid.copy` callbacks (`onCopy`, `onError`) to the Mermaid fullscreen copy button.
+- c6f5905: perf: stop re-parsing a Mermaid diagram's SVG every time it re-renders with the same chart
+- 469ba74: Remove the obsolete rehypeAnimate name override; processor caching now uses function identity.
+- 66779a8: fix: restore `user-content-` clobberPrefix on sanitize so raw HTML ids cannot clobber `window`, and strip the doubled prefix on footnote ids that remark-rehype already prefixed.
+- e7471fe: Call the link safety modal's onClose callback once when Escape is pressed on its backdrop.
+- 97c1f87: fix(mermaid): stop showing "Mermaid Error" for a partial chart while its fence streams
+
+  - Keep the loader while a Mermaid fence is still streaming instead of showing the error for a partial chart
+  - Show the error once the fence closes, including when the final chart text is unchanged from the last partial render
+
+- ec1489a: Distinguish remark and rehype plugins by function identity when caching processors, so same-name plugins with different closures do not reuse each other's behavior. Apps that create plugin functions during render now get a new processor on each render. This is slower for that pattern but does not grow memory; create plugins once (module scope or `useMemo`) to keep cache hits.
+- c4b240f: Keep RegExp, Map and Set plugin options apart in the Markdown processor cache, so configurations that differ only in one of those values, such as `rehype-sanitize` schemas with different attribute patterns, no longer share a processor.
+- 426f9c3: Count only letters when detecting text direction, so Arabic digits, vowel marks and punctuation no longer push mostly English text to RTL. Text with no letters keeps its direction, so a table cell holding only Arabic digits stays RTL.
+- 2dc4aa6: While streaming, repair only the end of the message instead of the whole message on every update. The footnote and link-definition checks now scan only the new text. Rendered output is unchanged.
+- ede7f0d: Preserve literal Markdown delimiters when copying or downloading tables as Markdown.
+- Updated dependencies [ae6fa3b]
+- Updated dependencies [04dd684]
+- Updated dependencies [fdc4255]
+- Updated dependencies [2dc4aa6]
+- Updated dependencies [2dc4aa6]
+- Updated dependencies [e54bc44]
+- Updated dependencies [b393921]
+- Updated dependencies [d96e8c0]
+- Updated dependencies [63bd417]
+  - remend@1.5.0
+
+## 2.7.1
+
+### Patch Changes
+
+- 4c55fad: fix(animate): split CJK text per character in `sep: "word"` mode so every character of a CJK paragraph animates as it streams in, instead of only the first batch
+- 32050fc: fix: export `HighlightResult` and `HighlightToken` types from the package entry
+- 976cf12: fix(translations): add Mermaid chart accessibility translations
+  - Add Mermaid chart ARIA label translation
+  - Add Mermaid rendering error translation
+- 70f6d07: docs(security): call out that remote images are allowed by default and document restricting image origins for AI chat apps
+- 2206c22: fix: resolve reference links whose definition is in another block
+
+  Documents with link reference definitions (`[label]: url`) are now kept in a single block, the same way documents with footnotes are, so `[text][label]` resolves instead of rendering as raw text.
+
+- fea4ef5: fix: set `data-*` and `aria-*` props on the root element. They were only forwarded to the Markdown renderer and the blocks, so with the default renderer attributes such as `data-testid` or `aria-busy` reached no element.
+- f25e0ae: Avoid rendering and parsing `mode="static"` documents twice on mount
+
 ## 2.7.0
 
 ### Minor Changes

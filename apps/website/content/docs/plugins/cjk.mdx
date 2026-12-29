@@ -69,22 +69,28 @@ import { cjk } from '@streamdown/cjk';
 </Streamdown>
 ```
 
-For advanced configuration, use `createCjkPlugin`:
+### `singleTilde`
+
+Use `createCjkPlugin({ singleTilde: false })` to require double tildes for strikethrough:
 
 ```tsx title="app/page.tsx"
 import { Streamdown } from "streamdown";
 import { createCjkPlugin } from "@streamdown/cjk";
 
-const cjk = createCjkPlugin();
+const cjk = createCjkPlugin({ singleTilde: false });
 
 export default function Page() {
   return (
     <Streamdown plugins={{ cjk }}>
-      {markdown}
+      {"~単語~ and ~~二重~~"}
     </Streamdown>
   );
 }
 ```
+
+`singleTilde` is an optional boolean with a default of `true`. With `false`, `~単語~` stays literal and `~~二重~~` still renders as strikethrough.
+
+Disabling single tildes in the CJK parser alone is not enough: `remarkGfm` can still parse `~単語~` as strikethrough. Streamdown applies an explicit `singleTilde` value to directly registered `remarkGfm` plugins, but not to plugins inside presets. If you combine the CJK plugin arrays yourself in unified, pass the same value to `remarkGfm` (for example, `.use(remarkGfm, { singleTilde: false })`).
 
 ## The Problem
 

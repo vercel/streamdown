@@ -23,6 +23,7 @@ export const ImageComponent = ({
   className,
   src,
   alt,
+  dir,
   onLoad: onLoadProp,
   onError: onErrorProp,
   showControls = true,
@@ -78,6 +79,10 @@ export const ImageComponent = ({
 
     try {
       const response = await fetch(src);
+      if (!response.ok) {
+        // The body is an error page (e.g. an expired link), not the image
+        throw new Error(`Image request failed with status ${response.status}`);
+      }
       const blob = await response.blob();
 
       // Extract filename from URL or use alt text with proper extension
@@ -116,7 +121,7 @@ export const ImageComponent = ({
 
       save(filename, blob, blob.type);
     } catch {
-      // CORS fallback: open image in new tab for manual save
+      // CORS or HTTP error fallback: open image in new tab for manual save
       window.open(src, "_blank");
     }
   };
@@ -133,6 +138,7 @@ export const ImageComponent = ({
         className={cn("group relative my-4 inline-block")}
         data-incomplete="true"
         data-streamdown="image-wrapper"
+        dir={dir}
       >
         <div
           className={cn("h-24 w-48 animate-pulse rounded-lg bg-muted")}
@@ -146,6 +152,7 @@ export const ImageComponent = ({
     <div
       className={cn("group relative my-4 inline-block")}
       data-streamdown="image-wrapper"
+      dir={dir}
     >
       {/** biome-ignore lint/performance/noImgElement: "streamdown is framework-agnostic" */}
       {/** biome-ignore lint/correctness/useImageSize: "unknown size" */}
@@ -183,7 +190,7 @@ export const ImageComponent = ({
       {showDownload && (
         <button
           className={cn(
-            "absolute right-2 bottom-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-border bg-background/90 shadow-sm backdrop-blur-sm transition-all duration-200 hover:bg-background",
+            "absolute end-2 bottom-2 flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-border bg-background/90 shadow-sm backdrop-blur-sm transition-all duration-200 hover:bg-background",
             "opacity-0 group-hover:opacity-100"
           )}
           onClick={downloadImage}

@@ -45,7 +45,6 @@ interface StreamdownProps {
   controls?: ControlsConfig; // default: true
   mermaid?: MermaidOptions;
   linkSafety?: LinkSafetyConfig; // default: { enabled: true }
-  cdnUrl?: string | null; // default: 'https://streamdown.ai/cdn'
 
   // Advanced
   BlockComponent?: React.ComponentType<BlockProps>;
@@ -200,7 +199,9 @@ interface MermaidOptions {
 interface MermaidErrorComponentProps {
   error: string;
   chart: string;
+  hasFallback: boolean;
   retry: () => void;
+  cause?: unknown; // original thrown value from Mermaid
 }
 ```
 

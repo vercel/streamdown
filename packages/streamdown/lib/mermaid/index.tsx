@@ -1,12 +1,14 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useDeferredRender } from "../../hooks/use-deferred-render";
-import { StreamdownContext } from "../../index";
 import { useIsCodeFenceIncomplete } from "../block-incomplete-context";
 import { useMermaidPlugin } from "../plugin-context";
 import type { MermaidConfig } from "../plugin-types";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
+import type { UrlPolicy } from "./harden";
 import { PanZoom } from "./pan-zoom";
+import { renderMermaidSvg } from "./render";
 import { getMermaidSvgSize, normalizeMermaidInlineSvg } from "./utils";
 
 interface MermaidProps {
@@ -30,30 +32,21 @@ const pause = (ms: number, onWake: (wake: () => void) => void) =>
 interface RenderRequest {
   chart: string;
   config?: MermaidConfig;
+  urlPolicy?: UrlPolicy | undefined;
 }
 
 type RenderOutcome =
   | { ok: true; svg: string; size: { height: number; width: number } | null }
-  | { ok: false; error: string };
+  | { ok: false; error: string; cause?: unknown };
 
 const renderChart = async (
   plugin: NonNullable<ReturnType<typeof useMermaidPlugin>>,
-  { chart, config }: RenderRequest,
+  { chart, config, urlPolicy }: RenderRequest,
   fullscreen: boolean,
   fallbackError: string
 ): Promise<RenderOutcome> => {
   try {
-    // Get mermaid instance from plugin
-    const mermaid = plugin.getMermaid(config);
-
-    // Use a stable ID based on chart content hash and timestamp to ensure uniqueness
-    const chartHash = chart.split("").reduce((acc, char) => {
-      // biome-ignore lint/suspicious/noBitwiseOperators: "Required for Mermaid"
-      return ((acc << 5) - acc + char.charCodeAt(0)) | 0;
-    }, 0);
-    const uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-    const { svg } = await mermaid.render(uniqueId, chart);
+    const svg = await renderMermaidSvg({ plugin, chart, config, urlPolicy });
     const size = getMermaidSvgSize(svg);
     return {
       ok: true,
@@ -64,6 +57,7 @@ const renderChart = async (
     return {
       ok: false,
       error: err instanceof Error ? err.message : fallbackError,
+      cause: err,
     };
   }
 };
@@ -77,6 +71,7 @@ export const Mermaid = ({
 }: MermaidProps) => {
   const cn = useCn();
   const [error, setError] = useState<string | null>(null);
+  const [errorCause, setErrorCause] = useState<unknown>(undefined);
   const [isLoading, setIsLoading] = useState(false);
   const [svgContent, setSvgContent] = useState<string>("");
   const [svgSize, setSvgSize] = useState<{
@@ -86,7 +81,7 @@ export const Mermaid = ({
   const t = useTranslations();
   const [lastValidSvg, setLastValidSvg] = useState<string>("");
   const [retryCount, setRetryCount] = useState(0);
-  const { mermaid: mermaidContext } = useContext(StreamdownContext);
+  const { mermaid: mermaidContext, urlPolicy } = useContext(StreamdownContext);
   const mermaidPlugin = useMermaidPlugin();
   const ErrorComponent = mermaidContext?.errorComponent;
 
@@ -106,6 +101,7 @@ export const Mermaid = ({
   const isStreaming = useIsCodeFenceIncomplete();
   const isStreamingRef = useRef(isStreaming);
   const wakeRef = useRef<(() => void) | null>(null);
+  const urlPolicyRef = useRef(urlPolicy);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -136,6 +132,14 @@ export const Mermaid = ({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: "Required for Mermaid"
   useEffect(() => {
+    // A diagram rendered under another URL policy must not stay on screen
+    if (urlPolicyRef.current !== urlPolicy) {
+      urlPolicyRef.current = urlPolicy;
+      setSvgContent("");
+      setLastValidSvg("");
+      setSvgSize(null);
+    }
+
     // Only render when shouldRender is true
     if (!shouldRender) {
       return;
@@ -146,31 +150,45 @@ export const Mermaid = ({
       setError(
         "Mermaid plugin not available. Please add the mermaid plugin to enable diagram rendering."
       );
+      setErrorCause(undefined);
       return;
     }
 
-    latestRequestRef.current = { chart, config };
+    latestRequestRef.current = { chart, config, urlPolicy };
     if (inFlightRef.current) {
       // The running loop picks up the latest request when it settles
       return;
     }
 
     const commit = (request: RenderRequest, rendered: RenderOutcome) => {
+      if (request.urlPolicy !== latestRequestRef.current?.urlPolicy) {
+        // Rendered under a policy that has since changed
+        return;
+      }
       if (rendered.ok) {
         // Update both current and last valid SVG
         setSvgContent(rendered.svg);
         setSvgSize(rendered.size);
         setLastValidSvg(rendered.svg);
-      } else if (request === latestRequestRef.current) {
-        // Keep the last valid SVG; the error only shows when there is
-        // nothing to display, and only for the latest chart
+      } else if (
+        request === latestRequestRef.current &&
+        !isStreamingRef.current
+      ) {
+        // A partial chart fails to parse while its fence streams, and the
+        // rest of the chart is still on its way. Keep showing the loader
+        // instead; the error shows once the fence closes and the final
+        // chart fails. Keep the last valid SVG; the error shows alongside
+        // it (or on its own when there is nothing to display), and only
+        // for the latest chart
         setError(rendered.error);
+        setErrorCause(rendered.cause);
       }
     };
 
     const renderLatest = async () => {
       inFlightRef.current = true;
       setError(null);
+      setErrorCause(undefined);
       setIsLoading(true);
       try {
         let request = latestRequestRef.current;
@@ -208,7 +226,22 @@ export const Mermaid = ({
     };
 
     renderLatest();
-  }, [chart, config, retryCount, shouldRender, mermaidPlugin]);
+    // Closing the fence re-renders the final chart, even when its text is
+    // the same as the last partial one that failed
+  }, [
+    chart,
+    config,
+    retryCount,
+    shouldRender,
+    mermaidPlugin,
+    isStreaming,
+    urlPolicy,
+  ]);
+
+  // Always render the SVG if we have content (either current or last valid)
+  const displaySvg = svgContent || lastValidSvg;
+  // react-dom 19.2 rewrites innerHTML whenever this object's identity changes
+  const svgHtml = useMemo(() => ({ __html: displaySvg }), [displaySvg]);
 
   // Show placeholder when not scheduled to render
   if (!(shouldRender || svgContent || lastValidSvg)) {
@@ -217,7 +250,7 @@ export const Mermaid = ({
     );
   }
 
-  if (isLoading && !svgContent && !lastValidSvg) {
+  if ((isLoading || isStreaming) && !svgContent && !lastValidSvg) {
     return (
       <div
         className={cn("my-4 flex justify-center p-4", className)}
@@ -237,15 +270,21 @@ export const Mermaid = ({
     );
   }
 
-  // Only show error if we have no valid SVG to display
-  if (error && !svgContent && !lastValidSvg) {
-    const retry = () => setRetryCount((count) => count + 1);
+  const retry = () => setRetryCount((count) => count + 1);
 
+  // Only show the full-page error if we have no valid SVG to fall back on
+  if (error && !displaySvg) {
     // Use custom error component if provided
     if (ErrorComponent) {
       return (
         <div ref={containerRef}>
-          <ErrorComponent chart={chart} error={error} retry={retry} />
+          <ErrorComponent
+            cause={errorCause}
+            chart={chart}
+            error={error}
+            hasFallback={false}
+            retry={retry}
+          />
         </div>
       );
     }
@@ -275,25 +314,52 @@ export const Mermaid = ({
     );
   }
 
-  // Always render the SVG if we have content (either current or last valid)
-  const displaySvg = svgContent || lastValidSvg;
-
   return (
     <div
       className={cn(
-        fullscreen ? "size-full" : "max-h-[min(70vh,40rem)] w-full",
+        fullscreen ? "flex size-full flex-col" : "w-full",
         className
       )}
       data-streamdown="mermaid"
       ref={containerRef}
     >
+      {/* The chart changed to an invalid one; keep the last valid diagram
+          below but flag that it no longer matches the current source */}
+      {error &&
+        displaySvg &&
+        (ErrorComponent ? (
+          <ErrorComponent
+            cause={errorCause}
+            chart={chart}
+            error={error}
+            hasFallback={true}
+            retry={retry}
+          />
+        ) : (
+          <div className={cn("mb-2 shrink-0 rounded-md bg-red-50 p-2")}>
+            <p className={cn("font-mono text-red-700 text-xs")}>
+              Mermaid Error: {error}
+            </p>
+            <button
+              className={cn(
+                "mt-1 cursor-pointer text-red-600 text-xs underline"
+              )}
+              onClick={retry}
+              type="button"
+            >
+              Retry
+            </button>
+          </div>
+        ))}
       <PanZoom
-        className={cn(
+        className={
+          // In fullscreen the wrapper is a flex column, so PanZoom takes the
+          // height left below an inline error. The overrides come after
+          // className so its size-full doesn't win over them.
           fullscreen
-            ? "size-full overflow-hidden"
-            : "max-h-[min(70vh,40rem)] overflow-hidden",
-          className
-        )}
+            ? cn(className, "h-auto min-h-0 w-full flex-1 overflow-hidden")
+            : cn("max-h-[min(70vh,40rem)] overflow-hidden", className)
+        }
         contentSize={svgSize}
         fitKey={chart}
         fullscreen={fullscreen}
@@ -310,7 +376,7 @@ export const Mermaid = ({
             fullscreen ? "size-full items-center" : null
           )}
           // biome-ignore lint/security/noDangerouslySetInnerHtml: "Required for Mermaid"
-          dangerouslySetInnerHTML={{ __html: displaySvg }}
+          dangerouslySetInnerHTML={svgHtml}
           role="img"
         />
       </PanZoom>

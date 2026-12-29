@@ -8,14 +8,13 @@ import {
   lazy,
   type MouseEvent,
   memo,
+  type ReactElement,
   type ReactNode,
   Suspense,
   useCallback,
   useContext,
   useState,
 } from "react";
-// BundledLanguage type removed - we now support any language string
-import { type ControlsConfig, StreamdownContext } from "../index";
 import { useIsCodeFenceIncomplete } from "./block-incomplete-context";
 import { CodeBlock } from "./code-block";
 import { CodeBlockCopyButton } from "./code-block/copy-button";
@@ -29,6 +28,9 @@ import { MermaidDownloadDropdown } from "./mermaid/download-button";
 import { MermaidFullscreenButton } from "./mermaid/fullscreen-button";
 import { useCustomRenderer, useMermaidPlugin } from "./plugin-context";
 import { useCn } from "./prefix-context";
+import { RawCodeBlock } from "./raw-code-block";
+// BundledLanguage type removed - we now support any language string
+import { type ControlsConfig, StreamdownContext } from "./streamdown-context";
 import { Table } from "./table";
 
 const START_LINE_PATTERN = /startLine=(\d+)/;
@@ -211,7 +213,7 @@ const MemoOl = memo<OlProps>(
     return (
       <ol
         className={cn(
-          "list-inside list-decimal whitespace-normal [li_&]:pl-6",
+          "list-inside list-decimal whitespace-normal [li_&]:ps-6",
           className
         )}
         data-streamdown="ordered-list"
@@ -265,7 +267,7 @@ const MemoUl = memo<UlProps>(
     return (
       <ul
         className={cn(
-          "list-inside list-disc whitespace-normal [li_&]:pl-6",
+          "list-inside list-disc whitespace-normal [li_&]:ps-6",
           className
         )}
         data-streamdown="unordered-list"
@@ -371,9 +373,10 @@ const LinkComponent = ({
       <>
         <button
           className={cn(
-            "wrap-anywhere appearance-none text-left font-medium text-primary underline",
+            "wrap-anywhere appearance-none text-start font-medium text-primary underline",
             className
           )}
+          data-href={href}
           data-incomplete={isIncomplete}
           data-streamdown="link"
           onClick={handleClick}
@@ -606,7 +609,7 @@ const MemoTh = memo<ThProps>(
     return (
       <th
         className={cn(
-          "whitespace-nowrap px-4 py-2 text-left font-semibold text-sm",
+          "whitespace-nowrap px-4 py-2 text-start font-semibold text-sm",
           className
         )}
         data-streamdown="table-header-cell"
@@ -645,7 +648,7 @@ const MemoBlockquote = memo<BlockquoteProps>(
     return (
       <blockquote
         className={cn(
-          "my-4 border-muted-foreground/30 border-l-4 pl-4 text-muted-foreground italic",
+          "my-4 border-muted-foreground/30 border-s-4 ps-4 text-muted-foreground italic",
           className
         )}
         data-streamdown="blockquote"
@@ -845,6 +848,7 @@ const CodeComponent = ({
     mermaid: mermaidContext,
     controls: controlsConfig,
     lineNumbers: contextLineNumbers,
+    codeBlockRawLanguages,
   } = useContext(StreamdownContext);
   const mermaidPlugin = useMermaidPlugin();
   const isBlockIncomplete = useIsCodeFenceIncomplete();
@@ -913,6 +917,20 @@ const CodeComponent = ({
     );
   }
 
+  if (
+    language &&
+    codeBlockRawLanguages?.includes(language) &&
+    !(language === "mermaid" && mermaidPlugin)
+  ) {
+    return (
+      <RawCodeBlock
+        code={code}
+        isIncomplete={isBlockIncomplete}
+        language={language}
+      />
+    );
+  }
+
   if (language === "mermaid" && mermaidPlugin) {
     const showMermaidControls = shouldShowControls(controlsConfig, "mermaid");
     const showDownload = shouldShowMermaidControl(controlsConfig, "download");
@@ -937,18 +955,19 @@ const CodeComponent = ({
             className
           )}
           data-streamdown="mermaid-block"
+          dir="ltr"
         >
           <div
             className={cn(
               "flex h-8 items-center text-muted-foreground text-xs"
             )}
           >
-            <span className={cn("ml-1 font-mono lowercase")}>mermaid</span>
+            <span className={cn("ms-1 font-mono lowercase")}>mermaid</span>
           </div>
           {shouldShowMermaidControls ? (
             <div
               className={cn(
-                "pointer-events-none absolute top-2 right-2 z-10 flex items-center"
+                "pointer-events-none absolute end-2 top-2 z-10 flex items-center"
               )}
             >
               <div
@@ -1086,6 +1105,12 @@ const MemoParagraph = memo<ParagraphProps>(
 
       // Image: renders as <div>, cannot be nested in <p>
       if (tagName === "img") {
+        // The <p> would have carried the block's dir, so forward it to the
+        // image instead of dropping it when the wrapper is unwrapped.
+        const image = validChildren[0] as ReactElement<{ dir?: string }>;
+        if (props.dir && !image.props.dir) {
+          return <>{cloneElement(image, { dir: props.dir })}</>;
+        }
         return <>{children}</>;
       }
 
@@ -1127,12 +1152,17 @@ export const components: Options["components"] = {
   blockquote: MemoBlockquote,
   code: MemoCode,
   img: MemoImg,
-  pre: ({ children }) => {
-    if (isValidElement(children)) {
-      return cloneElement(children, { "data-block": "true" });
-    }
-    return children;
-  },
+  // The wrapper carries the animate plugin's fade for the whole code block.
+  // Props can't move onto the child: CodeBlock forwards them to its body, which
+  // Suspense swaps when highlighting resolves, and Mermaid/custom renderers drop
+  // them. It is always rendered so toggling animation doesn't remount the block.
+  pre: ({ children, node: _node, ref: _ref, ...props }) => (
+    <div {...(props as HTMLAttributes<HTMLDivElement>)}>
+      {isValidElement(children)
+        ? cloneElement(children, { "data-block": "true" })
+        : children}
+    </div>
+  ),
   sup: MemoSup,
   sub: MemoSub,
   p: MemoParagraph,

@@ -5,9 +5,9 @@ import {
   useContext,
   useMemo,
 } from "react";
-import { StreamdownContext } from "../../index";
 import type { HighlightResult } from "../plugin-types";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { resolveMaxHeight, usePinnedScroll } from "../use-pinned-scroll";
 import { cn as baseCn } from "../utils";
 

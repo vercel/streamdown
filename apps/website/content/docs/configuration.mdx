@@ -78,7 +78,7 @@ Use `dir` when rendering RTL languages (Persian, Arabic, Hebrew, etc.) or mixed-
 
 With `dir="auto"`:
 
-- **Streaming mode** — direction is resolved once per parsed markdown block (same unit used for memoized streaming updates).
+- **Streaming mode** resolves direction once per parsed markdown block (same unit used for memoized streaming updates). While `isAnimating` is true, the last block uses its first strong character until it finishes, so text already on screen doesn't switch sides as tokens arrive.
 - **Static mode** — a rehype pass assigns `dir` on each semantic block (headings, paragraphs, list items, blockquotes, definition terms/descriptions, captions, and table cells) so mixed Persian/Hebrew/Arabic/English documents keep the correct base direction without splitting the document (footnotes and cross-block references still resolve).
 - **Detection** — counts Unicode strong letters after stripping common markdown syntax. The majority wins; equal counts fall back to the first strong character. Fenced and inline code are excluded from the count so LTR identifiers do not skew surrounding RTL prose.
 - **Code** — fenced code blocks and code-related elements are always LTR so line numbers and syntax highlighting stay correct inside RTL documents.
@@ -146,7 +146,7 @@ With `dir="auto"`:
 
 - `rehype-raw` - HTML support
 - `rehype-sanitize` - XSS protection and safe HTML rendering
-- `rehype-harden` - Security hardening (allows all image and link prefixes, data images enabled)
+- `rehype-harden` - Security hardening (permissive by default: allows all image and link prefixes, data images enabled; see [Security](/docs/security) to restrict image origins for AI chat apps)
 
 **Default Remark Plugins:**
 
@@ -172,6 +172,12 @@ Math rendering and CJK support require installing separate plugins. See [Mathema
       description: "Show line numbers in code blocks. Can be overridden per block with the noLineNumbers meta string.",
       type: "boolean",
       default: "true",
+    },
+    codeBlockRawLanguages: {
+      description:
+        "Code fence languages rendered verbatim as plain monospace text (no syntax highlighting, line numbers or controls). Useful for ASCII / Unicode box-drawing diagrams. See [Code Blocks](/docs/code-blocks#raw-languages).",
+      type: "string[]",
+      default: "[]",
     },
     codeBlockMaxHeight: {
       description:
@@ -249,7 +255,7 @@ return (
 );
 ```
 
-The getter form is useful when the portal element is assigned after the first render. Returning `null` falls back to `document.body`. A custom `linkSafety.renderModal` controls its own placement and is not moved by this prop. Like `urlTransform` and `allowElement`, `portal` is an initializing prop: swapping it for a different target alone does not re-render, so prefer the getter form — it is resolved each time an overlay opens.
+The getter form is useful when the portal element is assigned after the first render. Returning `null` falls back to `document.body`. A custom `linkSafety.renderModal` controls its own placement and is not moved by this prop. The getter is resolved each time an overlay opens, so prefer it for a target that changes after mount. Because `portal` is compared by reference, keep the getter stable if you don't want unnecessary re-renders.
 
 ### Mermaid Options
 
@@ -265,6 +271,12 @@ The `mermaid` prop accepts an object with the following properties:
       description:
         "Custom React component for handling Mermaid rendering errors",
       type: "React.ComponentType<MermaidErrorComponentProps>",
+    },
+    unsecureRawMermaidRender: {
+      description:
+        "Render diagrams exactly as Mermaid produces them, skipping the rehype-harden URL restrictions (HTML labels stay on, images and links are not checked). Only use with your own protection such as a CSP.",
+      type: "boolean",
+      default: "false",
     },
   }}
 />

@@ -22,6 +22,10 @@ The `@streamdown/math` plugin renders mathematical expressions using [KaTeX](htt
 npm install @streamdown/math
 ```
 
+## KaTeX version
+
+`@streamdown/math` renders math with its own inlined port of `rehype-katex` and its own math syntax, so it renders with KaTeX ≥ 0.19 and needs no dependency overrides. KaTeX 0.18 prefixed its internal CSS classes (for example, `base` becomes `katex-base`), so make sure the stylesheet you import — `import 'katex/dist/katex.min.css'` — comes from KaTeX ≥ 0.18, and update any custom selectors that target KaTeX internals.
+
 ## Tailwind CSS
 
 ### Tailwind v4

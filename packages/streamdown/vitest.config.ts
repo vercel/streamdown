@@ -35,6 +35,10 @@ export default defineConfig({
         import.meta.dirname,
         "../streamdown-cjk/index.ts"
       ),
+      "@streamdown/mermaid": path.resolve(
+        import.meta.dirname,
+        "../streamdown-mermaid/index.ts"
+      ),
     },
   },
 });

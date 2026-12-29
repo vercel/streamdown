@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { detectTextDirection } from "../lib/detect-direction";
+import {
+  detectStreamingTextDirection,
+  detectTextDirection,
+  stripFencedCode,
+} from "../lib/detect-direction";
 
 describe("detectTextDirection", () => {
   it("returns ltr for English text", () => {
@@ -62,5 +66,189 @@ describe("detectTextDirection", () => {
 
   it("handles inline code", () => {
     expect(detectTextDirection("`code` مرحبا")).toBe("rtl");
+  });
+
+  it("does not count Arabic digits as letters", () => {
+    expect(detectTextDirection("Call ٠٥٠١٢٣٤٥٦٧ today")).toBe("ltr");
+  });
+
+  it("does not count Persian digits as letters", () => {
+    expect(detectTextDirection("Invoice ۱۴۰۳/۰۵/۲۱")).toBe("ltr");
+  });
+
+  it("does not count Hebrew vowel points as letters", () => {
+    expect(detectTextDirection("Read בְּרֵאשִׁית aloud")).toBe("ltr");
+  });
+
+  it("does not count Arabic vowel marks as letters", () => {
+    expect(detectTextDirection("Word كِتَابٌ")).toBe("ltr");
+  });
+
+  it("gives text the same direction with and without vowel marks", () => {
+    expect(detectTextDirection("Word كِتَابٌ")).toBe(
+      detectTextDirection("Word كتاب")
+    );
+  });
+
+  it("does not treat a leading Arabic digit as the first strong character", () => {
+    expect(detectTextDirection("٣ abc אבג")).toBe("ltr");
+  });
+
+  it("returns rtl for pointed text with no Latin letters", () => {
+    expect(detectTextDirection("בְּרֵאשִׁית")).toBe("rtl");
+    expect(detectTextDirection("كِتَابٌ")).toBe("rtl");
+  });
+
+  it("returns rtl for an RTL sentence with digits in it", () => {
+    expect(detectTextDirection("السعر ٢٥ ريال")).toBe("rtl");
+  });
+
+  it("returns rtl for Arabic digits with no letters", () => {
+    expect(detectTextDirection("٢٠٢٤")).toBe("rtl");
+    expect(detectTextDirection("۲۵٪")).toBe("rtl");
+  });
+
+  it("ignores HTML tags and their attributes", () => {
+    expect(
+      detectTextDirection('<span class="very-long-class-name">مرحبا</span>')
+    ).toBe("rtl");
+  });
+
+  it("ignores nested HTML around Markdown syntax", () => {
+    expect(detectTextDirection('<span class="x">**مرحبا**</span>')).toBe("rtl");
+    expect(detectTextDirection("> <b>مرحبا</b>")).toBe("rtl");
+    expect(detectTextDirection("<div>\n- مرحبا\n</div>")).toBe("rtl");
+  });
+});
+
+describe("detectStreamingTextDirection", () => {
+  it("returns ltr for English text", () => {
+    expect(detectStreamingTextDirection("Hello world")).toBe("ltr");
+  });
+
+  it("returns rtl for Arabic text", () => {
+    expect(detectStreamingTextDirection("مرحبا بالعالم")).toBe("rtl");
+  });
+
+  it("uses the first strong character over the majority of the text", () => {
+    expect(
+      detectStreamingTextDirection("ما از React و TypeScript استفاده می‌کنیم")
+    ).toBe("rtl");
+    expect(
+      detectStreamingTextDirection("React و Vue دو کتابخانه محبوب هستند")
+    ).toBe("ltr");
+  });
+
+  it("skips leading markup before the first strong character", () => {
+    expect(detectStreamingTextDirection("<b>مرحبا</b>")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection('<span class="highlight">مرحبا</span>')
+    ).toBe("rtl");
+    expect(detectStreamingTextDirection("<br/>مرحبا")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection('<mention user_id="123">مرحبا</mention>')
+    ).toBe("rtl");
+  });
+
+  it("skips HTML comments and placeholders", () => {
+    expect(detectStreamingTextDirection("<!-- note -->مرحبا")).toBe("rtl");
+    expect(detectStreamingTextDirection("<!---->مرحبا")).toBe("rtl");
+    expect(detectStreamingTextDirection("<!-- a --><!-- b -->مرحبا")).toBe(
+      "rtl"
+    );
+  });
+
+  it("keeps the text of an unclosed comment", () => {
+    expect(detectStreamingTextDirection("<!-- a -->مرحبا <!-- b")).toBe("rtl");
+    expect(detectStreamingTextDirection("<!-- note مرحبا")).toBe("ltr");
+  });
+
+  it("handles long runs of unclosed comments quickly", () => {
+    const start = performance.now();
+    detectStreamingTextDirection("<!--".repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it("skips markup nested in Markdown syntax", () => {
+    expect(detectStreamingTextDirection("> <b>مرحبا</b>")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection('<span class="x">**مرحبا**</span>')
+    ).toBe("rtl");
+    expect(detectStreamingTextDirection("<div>\n- مرحبا\n</div>")).toBe("rtl");
+  });
+
+  it("keeps non-tag angle brackets", () => {
+    expect(detectStreamingTextDirection("a < b > c")).toBe("ltr");
+    expect(detectStreamingTextDirection("x < 5")).toBe("ltr");
+    expect(detectStreamingTextDirection("if a < b > c then مرحبا")).toBe("ltr");
+  });
+
+  it("ignores code when picking the first strong character", () => {
+    expect(detectStreamingTextDirection("`const x = 1;` مرحبا")).toBe("rtl");
+    expect(
+      detectStreamingTextDirection("```html\n<b>hello</b>\n```\n\nمرحبا")
+    ).toBe("rtl");
+  });
+
+  it("returns ltr for empty string", () => {
+    expect(detectStreamingTextDirection("")).toBe("ltr");
+  });
+});
+
+describe("stripFencedCode", () => {
+  // The regex this replaced (CodeQL js/polynomial-redos). Kept as the
+  // reference behavior.
+  const legacyStrip = (text: string) =>
+    text.replace(/(```|~~~)[\s\S]*?\1/g, "");
+
+  it("removes closed fences of either marker", () => {
+    expect(stripFencedCode("a```x```b~~~y~~~c")).toBe("abc");
+  });
+
+  it("keeps an unclosed fence and everything after it", () => {
+    expect(stripFencedCode("a```js\nconst x = 1;")).toBe(
+      "a```js\nconst x = 1;"
+    );
+  });
+
+  it("only closes a fence with the same marker", () => {
+    expect(stripFencedCode("a```x~~~y```b")).toBe("ab");
+    expect(stripFencedCode("a~~~x```y~~~b")).toBe("ab");
+  });
+
+  it("still strips a later fence after an unclosed one of the other kind", () => {
+    expect(stripFencedCode("```open ~~~x~~~ tail")).toBe("```open  tail");
+  });
+
+  it("matches the previous regex on random inputs", () => {
+    const alphabet = ["`", "~", "a", "\n", "``", "~~"];
+    let seed = 1;
+    const random = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    for (let run = 0; run < 5000; run += 1) {
+      let text = "";
+      const length = Math.floor(random() * 40);
+      for (let i = 0; i < length; i += 1) {
+        text += alphabet[Math.floor(random() * alphabet.length)];
+      }
+      expect(stripFencedCode(text)).toBe(legacyStrip(text));
+    }
+  });
+
+  it("handles long runs of fence markers quickly", () => {
+    const inputs = [
+      "```".repeat(100_000),
+      `\`\`\`${"~~~".repeat(100_000)}`,
+      `\`\`\`${"a``".repeat(100_000)}`,
+      `~~~${"``~".repeat(100_000)}`,
+    ];
+    const start = performance.now();
+    for (const input of inputs) {
+      stripFencedCode(input);
+      detectTextDirection(input);
+    }
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

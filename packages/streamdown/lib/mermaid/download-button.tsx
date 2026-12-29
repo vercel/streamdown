@@ -1,12 +1,13 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { StreamdownContext } from "../../index";
 import { getDownloadFilename } from "../controls";
 import { useIcons } from "../icon-context";
 import { useMermaidPlugin } from "../plugin-context";
 import type { MermaidConfig } from "../plugin-types";
 import { useCn } from "../prefix-context";
+import { StreamdownContext } from "../streamdown-context";
 import { useTranslations } from "../translations-context";
 import { save } from "../utils";
+import { renderMermaidSvg } from "./render";
 import { serializeSvgForDownload, svgToPngBlob } from "./utils";
 
 interface MermaidDownloadDropdownProps {
@@ -29,7 +30,7 @@ export const MermaidDownloadDropdown = ({
   const cn = useCn();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const { isAnimating, controls } = useContext(StreamdownContext);
+  const { isAnimating, controls, urlPolicy } = useContext(StreamdownContext);
   const icons = useIcons();
   const mermaidPlugin = useMermaidPlugin();
   const t = useTranslations();
@@ -52,16 +53,12 @@ export const MermaidDownloadDropdown = ({
         return;
       }
 
-      const mermaid = mermaidPlugin.getMermaid(config);
-
-      // Use a stable ID based on chart content hash and timestamp to ensure uniqueness
-      const chartHash = chart.split("").reduce((acc, char) => {
-        // biome-ignore lint/suspicious/noBitwiseOperators: "Required for Mermaid"
-        return ((acc << 5) - acc + char.charCodeAt(0)) | 0;
-      }, 0);
-      const uniqueId = `mermaid-${Math.abs(chartHash)}-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-
-      const { svg } = await mermaid.render(uniqueId, chart);
+      const svg = await renderMermaidSvg({
+        plugin: mermaidPlugin,
+        chart,
+        config,
+        urlPolicy,
+      });
       // For SVG and PNG, we need to extract the rendered SVG
 
       if (!svg) {
@@ -126,13 +123,13 @@ export const MermaidDownloadDropdown = ({
       {isOpen ? (
         <div
           className={cn(
-            "absolute top-full right-0 z-10 mt-1 min-w-[120px] overflow-hidden rounded-md border border-border bg-background shadow-lg"
+            "absolute end-0 top-full z-10 mt-1 min-w-[120px] overflow-hidden rounded-md border border-border bg-background shadow-lg"
           )}
         >
           <button
             aria-label={t.downloadDiagramAsSvg}
             className={cn(
-              "w-full px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
+              "w-full px-3 py-2 text-start text-sm transition-colors hover:bg-muted/40"
             )}
             onClick={() => downloadMermaid("svg")}
             title={t.downloadDiagramAsSvg}
@@ -143,7 +140,7 @@ export const MermaidDownloadDropdown = ({
           <button
             aria-label={t.downloadDiagramAsPng}
             className={cn(
-              "w-full px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
+              "w-full px-3 py-2 text-start text-sm transition-colors hover:bg-muted/40"
             )}
             onClick={() => downloadMermaid("png")}
             title={t.downloadDiagramAsPng}
@@ -154,7 +151,7 @@ export const MermaidDownloadDropdown = ({
           <button
             aria-label={t.downloadDiagramAsMmd}
             className={cn(
-              "w-full px-3 py-2 text-left text-sm transition-colors hover:bg-muted/40"
+              "w-full px-3 py-2 text-start text-sm transition-colors hover:bg-muted/40"
             )}
             onClick={() => downloadMermaid("mmd")}
             title={t.downloadDiagramAsMmd}

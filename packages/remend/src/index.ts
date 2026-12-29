@@ -1,10 +1,7 @@
 import { handleComparisonOperators } from "./comparison-operator-handler";
 import {
-  handleIncompleteBold,
-  handleIncompleteBoldItalic,
-  handleIncompleteDoubleUnderscoreItalic,
-  handleIncompleteSingleAsteriskItalic,
-  handleIncompleteSingleUnderscoreItalic,
+  type EmphasisFlags,
+  handleIncompleteEmphasis,
 } from "./emphasis-handlers";
 import { handleIncompleteHtmlTag } from "./html-tag-handler";
 import { handleIncompleteInlineCode } from "./inline-code-handler";
@@ -17,10 +14,11 @@ import {
   INCOMPLETE_IMAGE_PLACEHOLDER,
   type LinkMode,
 } from "./link-image-handler";
-import { clearScanCache } from "./scan";
+import { holdPendingInlineMarkers } from "./pending-inline-markers";
+import { clearScanCache, getScan, inMathAt, isEscaped, REGION } from "./scan";
 import { handleIncompleteSetextHeading } from "./setext-heading-handler";
 import { handleSingleTildeEscape } from "./single-tilde-handler";
-import { handleIncompleteStrikethrough } from "./strikethrough-handler";
+import { findMatchingOpeningBracket } from "./utils";
 
 // biome-ignore lint/performance/noBarrelFile: "Re-exports utility functions for public API convenience"
 export {
@@ -43,7 +41,7 @@ export interface RemendHandler {
   /** Unique identifier for this handler */
   name: string;
   /** Priority (lower runs first). Built-in priorities: 0-100. Default: 100 */
-  priority?: number;
+  priority?: number | undefined;
 }
 
 /**
@@ -53,43 +51,78 @@ export interface RemendHandler {
  */
 export interface RemendOptions {
   /** Complete bold formatting (e.g., `**text` → `**text**`) */
-  bold?: boolean;
+  bold?: boolean | undefined;
   /** Complete bold-italic formatting (e.g., `***text` → `***text***`) */
-  boldItalic?: boolean;
+  boldItalic?: boolean | undefined;
+  /**
+   * End bare URLs at CJK punctuation when matching emphasis around them
+   * (e.g., the `**` in `**https://example.com/**、` closes the bold), matching
+   * `@streamdown/cjk`. Defaults to `false` — plain GFM links past it.
+   */
+  cjkAutolinkBoundary?: boolean | undefined;
   /** Escape > as comparison operators in list items (e.g., `- > 25` → `- \> 25`) */
-  comparisonOperators?: boolean;
+  comparisonOperators?: boolean | undefined;
   /** Custom handlers to extend remend */
-  handlers?: RemendHandler[];
+  handlers?: RemendHandler[] | undefined;
   /** Strip incomplete HTML tags at end of streaming text (e.g., `text <custom` → `text`) */
-  htmlTags?: boolean;
+  htmlTags?: boolean | undefined;
   /** Complete images (e.g., `![alt](url` → `![alt](streamdown:incomplete-image)`) */
-  images?: boolean;
+  images?: boolean | undefined;
   /** Complete inline code formatting (e.g., `` `code `` → `` `code` ``) */
-  inlineCode?: boolean;
+  inlineCode?: boolean | undefined;
   /**
    * Complete inline KaTeX math (e.g., `$equation` → `$equation$`).
    * Defaults to `false` — single `$` is ambiguous with currency symbols.
    */
-  inlineKatex?: boolean;
+  inlineKatex?: boolean | undefined;
   /** Complete italic formatting (e.g., `*text` → `*text*` or `_text` → `_text_`) */
-  italic?: boolean;
+  italic?: boolean | undefined;
   /** Complete block KaTeX math (e.g., `$$equation` → `$$equation$$`) */
-  katex?: boolean;
+  katex?: boolean | undefined;
   /**
    * How to handle incomplete links:
    * - `'protocol'`: Use `streamdown:incomplete-link` placeholder URL (default)
    * - `'text-only'`: Display only the link text without any link markup
    */
-  linkMode?: "protocol" | "text-only";
+  linkMode?: "protocol" | "text-only" | undefined;
   /** Complete links and images (e.g., `[text](url` → `[text](streamdown:incomplete-link)`) */
-  links?: boolean;
+  links?: boolean | undefined;
+  /**
+   * Hold trailing, whitespace-delimited emphasis markers until content arrives.
+   * Opt-in because a trailing marker can also be literal text. Disable after
+   * streaming ends to reveal any remaining literal markers. Defaults to false.
+   */
+  pendingInlineMarkers?: boolean | undefined;
   /** Handle incomplete setext headings to prevent misinterpretation */
-  setextHeadings?: boolean;
+  setextHeadings?: boolean | undefined;
   /** Escape single ~ between word characters to prevent false strikethrough (e.g., `20~25` → `20\~25`) */
-  singleTilde?: boolean;
+  singleTilde?: boolean | undefined;
   /** Complete strikethrough formatting (e.g., `~~text` → `~~text~~`) */
-  strikethrough?: boolean;
+  strikethrough?: boolean | undefined;
 }
+
+const emptyListMarker = /^(?:[ \t]*>)*[ \t]*(?:[-+*]|\d+[.)])[ \t]+$/;
+
+// Remove a single trailing space, but keep the one after an empty list marker
+// and, when holding pending markers, the one that keeps a trailing marker
+// literal (stripping it would expose a marker the next heal would hold)
+const trimTrailingSpace = (text: string, options?: RemendOptions): string => {
+  if (!text.endsWith(" ") || text.endsWith("  ")) {
+    return text;
+  }
+  const lastLine = text.slice(text.lastIndexOf("\n") + 1);
+  if (emptyListMarker.test(lastLine)) {
+    return text;
+  }
+  const trimmed = text.slice(0, -1);
+  if (
+    options?.pendingInlineMarkers &&
+    holdPendingInlineMarkers(trimmed, options) !== trimmed
+  ) {
+    return text;
+  }
+  return trimmed;
+};
 
 // Helper to check if an option is enabled (defaults to true)
 const isEnabled = (option: boolean | undefined): boolean => option !== false;
@@ -104,13 +137,8 @@ const PRIORITY = {
   HTML_TAGS: 10,
   SETEXT_HEADINGS: 15,
   LINKS: 20,
-  BOLD_ITALIC: 30,
-  BOLD: 35,
-  ITALIC_DOUBLE_UNDERSCORE: 40,
-  ITALIC_SINGLE_ASTERISK: 41,
-  ITALIC_SINGLE_UNDERSCORE: 42,
+  EMPHASIS: 30,
   INLINE_CODE: 50,
-  STRIKETHROUGH: 60,
   KATEX: 70,
   INLINE_KATEX: 75,
   DEFAULT: 100,
@@ -119,7 +147,10 @@ const PRIORITY = {
 // Built-in handlers with their option keys and priorities
 const builtInHandlers: Array<{
   handler: RemendHandler;
-  optionKey: keyof Omit<RemendOptions, "handlers" | "linkMode">;
+  optionKey: keyof Omit<
+    RemendOptions,
+    "cjkAutolinkBoundary" | "handlers" | "linkMode" | "pendingInlineMarkers"
+  >;
   earlyReturn?: (result: string) => boolean;
 }> = [
   {
@@ -167,41 +198,9 @@ const builtInHandlers: Array<{
   },
   {
     handler: {
-      name: "boldItalic",
-      handle: handleIncompleteBoldItalic,
-      priority: PRIORITY.BOLD_ITALIC,
-    },
-    optionKey: "boldItalic",
-  },
-  {
-    handler: {
-      name: "bold",
-      handle: handleIncompleteBold,
-      priority: PRIORITY.BOLD,
-    },
-    optionKey: "bold",
-  },
-  {
-    handler: {
-      name: "italicDoubleUnderscore",
-      handle: handleIncompleteDoubleUnderscoreItalic,
-      priority: PRIORITY.ITALIC_DOUBLE_UNDERSCORE,
-    },
-    optionKey: "italic",
-  },
-  {
-    handler: {
-      name: "italicSingleAsterisk",
-      handle: handleIncompleteSingleAsteriskItalic,
-      priority: PRIORITY.ITALIC_SINGLE_ASTERISK,
-    },
-    optionKey: "italic",
-  },
-  {
-    handler: {
-      name: "italicSingleUnderscore",
-      handle: handleIncompleteSingleUnderscoreItalic,
-      priority: PRIORITY.ITALIC_SINGLE_UNDERSCORE,
+      name: "emphasis",
+      handle: (text: string) => text,
+      priority: PRIORITY.EMPHASIS,
     },
     optionKey: "italic",
   },
@@ -212,14 +211,6 @@ const builtInHandlers: Array<{
       priority: PRIORITY.INLINE_CODE,
     },
     optionKey: "inlineCode",
-  },
-  {
-    handler: {
-      name: "strikethrough",
-      handle: handleIncompleteStrikethrough,
-      priority: PRIORITY.STRIKETHROUGH,
-    },
-    optionKey: "strikethrough",
   },
   {
     handler: {
@@ -239,20 +230,92 @@ const builtInHandlers: Array<{
   },
 ];
 
+// Emphasis opened before an incomplete link wraps the link, so it still needs
+// closers after the placeholder. Delimiters inside the link text can't pair
+// with ones outside it, so the emphasis handler sees the link with its text
+// replaced by "x".
+const closeEmphasisAroundTrailingLink = (
+  output: string,
+  emphasisFlags: EmphasisFlags,
+  options?: RemendOptions
+): string => {
+  // A code span or math left open in the link text would swallow the closers
+  // and the placeholder on the next heal
+  const scan = getScan(output);
+  if (
+    scan.openSpan ||
+    inMathAt(scan, output.length - 1, emphasisFlags.inlineMath)
+  ) {
+    return output;
+  }
+  // The katex handlers run after the emphasis one and append their closers at
+  // the end of the text. These closers would then come before them, and every
+  // heal after that would add another set, so leave the math to them.
+  if (
+    (isEnabled(options?.katex) &&
+      handleIncompleteBlockKatex(output) !== output) ||
+    (isOptedIn(options?.inlineKatex) &&
+      handleIncompleteInlineKatex(output) !== output)
+  ) {
+    return output;
+  }
+  const placeholder = output.endsWith(`](${INCOMPLETE_IMAGE_PLACEHOLDER})`)
+    ? INCOMPLETE_IMAGE_PLACEHOLDER
+    : "streamdown:incomplete-link";
+  const closeIndex = output.length - placeholder.length - 3;
+  const openIndex = findMatchingOpeningBracket(output, closeIndex);
+  if (openIndex === -1) {
+    return output;
+  }
+  const masked = `${output.slice(0, openIndex + 1)}x${output.slice(closeIndex)}`;
+  const closed = handleIncompleteEmphasis(masked, emphasisFlags);
+  const closers = closed.startsWith(masked) ? closed.slice(masked.length) : "";
+  if (closers === "") {
+    return output;
+  }
+  // An escaped or nested bracket in the link text makes the emphasis handler
+  // read it differently than the mask does, so keep the closers only when it
+  // agrees that nothing else in there is still open
+  const healed = output + closers;
+  return handleIncompleteEmphasis(healed, emphasisFlags) === healed
+    ? healed
+    : output;
+};
+
 // Also enable links handler when images option is enabled
 const getEnabledBuiltInHandlers = (
   options?: RemendOptions
 ): Array<{
   handler: RemendHandler;
   earlyReturn?: (result: string) => boolean;
+  finish?: (result: string) => string;
 }> => {
   const linkMode: LinkMode = options?.linkMode ?? "protocol";
+  const emphasisFlags: EmphasisFlags = {
+    bold: isEnabled(options?.bold),
+    boldItalic: isEnabled(options?.boldItalic),
+    cjkAutolinkBoundary: isOptedIn(options?.cjkAutolinkBoundary),
+    inlineCode: isEnabled(options?.inlineCode),
+    inlineMath: isOptedIn(options?.inlineKatex),
+    italic: isEnabled(options?.italic),
+    strikethrough: isEnabled(options?.strikethrough),
+  };
+
+  const hasEmphasis =
+    emphasisFlags.bold ||
+    emphasisFlags.boldItalic ||
+    emphasisFlags.italic ||
+    emphasisFlags.strikethrough;
 
   return builtInHandlers
     .filter(({ handler, optionKey }) => {
       // Special case: links handler is enabled by either links or images option
       if (handler.name === "links") {
         return isEnabled(options?.links) || isEnabled(options?.images);
+      }
+      // Special case: emphasis is enabled by any of its options
+      if (handler.name === "emphasis") {
+        return hasEmphasis;
       }
       // Special case: inlineKatex is opt-in (defaults to false, unlike other options)
       if (handler.name === "inlineKatex") {
@@ -267,14 +330,43 @@ const getEnabledBuiltInHandlers = (
           handler: {
             ...handler,
             handle: (text: string) =>
-              handleIncompleteLinksAndImages(text, linkMode),
+              handleIncompleteLinksAndImages(
+                text,
+                linkMode,
+                emphasisFlags.inlineCode
+              ),
           },
           // Only use early return for protocol mode (text-only won't end with the marker)
           earlyReturn: linkMode === "protocol" ? earlyReturn : undefined,
+          finish: hasEmphasis
+            ? (result: string) =>
+                closeEmphasisAroundTrailingLink(result, emphasisFlags, options)
+            : undefined,
+        };
+      }
+      // Special case: wrap emphasis handler to pass its options
+      if (handler.name === "emphasis") {
+        return {
+          handler: {
+            ...handler,
+            handle: (text: string) =>
+              handleIncompleteEmphasis(text, emphasisFlags),
+          },
+          earlyReturn,
         };
       }
       return { handler, earlyReturn };
     });
+};
+
+// Whether the text ends with an unescaped backslash in prose
+const isTrailingEscape = (text: string): boolean => {
+  const last = text.length - 1;
+  if (text[last] !== "\\" || isEscaped(text, last)) {
+    return false;
+  }
+  const scan = getScan(text);
+  return scan.regions[last] === REGION.PROSE && !inMathAt(scan, last);
 };
 
 // Parses markdown text and removes incomplete tokens to prevent partial rendering
@@ -284,8 +376,10 @@ const remend = (text: string, options?: RemendOptions): string => {
   }
 
   // Remove trailing whitespace if it's not a double space
-  let result =
-    text.endsWith(" ") && !text.endsWith("  ") ? text.slice(0, -1) : text;
+  const input = options?.pendingInlineMarkers
+    ? holdPendingInlineMarkers(text, options)
+    : text;
+  const result = trimTrailingSpace(input, options);
 
   // Get enabled built-in handlers
   const enabledBuiltIns = getEnabledBuiltInHandlers(options);
@@ -294,6 +388,7 @@ const remend = (text: string, options?: RemendOptions): string => {
   const customHandlers = (options?.handlers ?? []).map((h) => ({
     handler: { ...h, priority: h.priority ?? PRIORITY.DEFAULT },
     earlyReturn: undefined,
+    finish: undefined,
   }));
 
   // Merge and sort by priority
@@ -302,25 +397,35 @@ const remend = (text: string, options?: RemendOptions): string => {
     (a, b) => (a.handler.priority ?? 0) - (b.handler.priority ?? 0)
   );
 
-  try {
+  const runHandlers = (input: string): string => {
+    let output = input;
     // Execute handlers in priority order
-    for (const { handler, earlyReturn } of allHandlers) {
-      result = handler.handle(result);
+    for (const { handler, earlyReturn, finish } of allHandlers) {
+      output = handler.handle(output);
 
       // Check for early return condition (e.g., incomplete link marker)
-      if (earlyReturn?.(result)) {
-        return result;
+      if (earlyReturn?.(output)) {
+        return finish ? finish(output) : output;
       }
     }
 
     // A handler that removes a trailing fragment can expose a trailing space
     // (e.g. dropping an incomplete image). Strip it the same way the input
     // was stripped, so healed output re-heals to itself.
-    if (result.endsWith(" ") && !result.endsWith("  ")) {
-      return result.slice(0, -1);
+    return trimTrailingSpace(output, options);
+  };
+
+  try {
+    if (!isTrailingEscape(result)) {
+      return runHandlers(result);
     }
 
-    return result;
+    // A trailing backslash escapes whatever follows it, so a closer appended
+    // after it would render as text. Heal with the backslash escaped, which
+    // keeps it literal without changing how the markers before it flank.
+    const escaped = `${result}\\`;
+    const healed = runHandlers(escaped);
+    return healed === escaped ? result : healed;
   } finally {
     clearScanCache();
   }

@@ -1,5 +1,7 @@
 import rehypeParse from "rehype-parse";
 import rehypeStringify from "rehype-stringify";
+import remarkParse from "remark-parse";
+import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { describe, expect, it } from "vitest";
 import {
@@ -17,13 +19,15 @@ const WORLD_SPAN_RE = />world<\/span>/;
 const I_SPACE_SPAN_RE = />i <\/span>/;
 const INLINE_CODE_ANIMATE_RE =
   /<code[^>]*>[\s\S]*data-sd-animate[\s\S]*world[\s\S]*<\/code>/;
-const FENCED_PRE_BARE_RE = /<pre><code>block<\/code><\/pre>/;
+const FENCED_PRE_BARE_RE = /<pre[^>]*><code>block<\/code><\/pre>/;
 const PRE_ANIMATE_RE = /<pre>[\s\S]*data-sd-animate/;
 
 const INPUT_TAG_RE = /<input[^>]*>/;
 const INPUT_TAG_GLOBAL_RE = /<input[^>]*>/g;
 const IMG_TAG_RE = /<img[^>]*>/;
 const HR_TAG_RE = /<hr[^>]*>/;
+const ZERO_DURATION_RE = /--sd-duration:0ms/;
+const SPAN_TEXT_RE = /<span[^>]*>([^<]*)<\/span>/g;
 const DELAY_RE = /--sd-delay:(\d+)ms/g;
 
 const delaysOf = (html: string): number[] =>
@@ -106,7 +110,103 @@ describe("animate plugin", () => {
     });
   });
 
+  describe("CJK word splitting (#669)", () => {
+    const CJK_FULL =
+      "量子電腦利用疊加與糾纏來平行處理資訊，因此在特定問題上遠快於傳統電腦。不過目前的硬體仍然很容易受到雜訊干擾。";
+
+    const animatedTexts = (html: string): string[] =>
+      Array.from(html.matchAll(SPAN_TEXT_RE))
+        .filter(([span]) => !ZERO_DURATION_RE.test(span))
+        .map(([, text]) => text);
+
+    it("splits a CJK paragraph into per-character spans in word mode", async () => {
+      const result = await processHtml("<p>量子電腦，因此</p>");
+      expect(result).toContain(">量<");
+      expect(result).toContain(">子<");
+      expect(result).toContain(">，<");
+      expect(result).toContain(">此<");
+    });
+
+    it("keeps Latin words intact and splits CJK in mixed text", async () => {
+      const result = await processHtml("<p>Hello 世界 world</p>");
+      expect(result).toContain(">Hello <");
+      expect(result).toContain(">世<");
+      expect(result).toContain(">界 <");
+      expect(result).toContain(">world<");
+    });
+
+    it("splits Latin text directly adjacent to CJK", async () => {
+      const result = await processHtml("<p>使用React框架</p>");
+      expect(result).toContain(">使<");
+      expect(result).toContain(">用<");
+      expect(result).toContain(">React<");
+      expect(result).toContain(">框<");
+      expect(result).toContain(">架<");
+    });
+
+    it("keeps combining marks with CJK characters next to Latin text", async () => {
+      const html = await processHtml("<p>か\u3099React葛\u{E0100}字</p>");
+      expect(animatedTexts(html)).toEqual([
+        "か\u3099",
+        "React",
+        "葛\u{E0100}",
+        "字",
+      ]);
+    });
+
+    it("animates newly appended CJK characters on every commit", async () => {
+      const plugin = createAnimatePlugin();
+      let prev = 0;
+      for (const n of [12, 25, 40, CJK_FULL.length]) {
+        plugin.setPrevContentLength(prev);
+        const html = await processHtml(
+          `<p>${CJK_FULL.slice(0, n)}</p>`,
+          plugin
+        );
+        expect(animatedTexts(html).join("")).toBe(CJK_FULL.slice(prev, n));
+        prev = n;
+      }
+    });
+  });
+
   describe("char splitting", () => {
+    it("uses one animation slot per grapheme and preserves trailing spaces", async () => {
+      const plugin = createAnimatePlugin({ sep: "char", stagger: 20 });
+      const text = "👩🏽‍💻 🇸🇬e\u0301!";
+      const html = await processHtml(`<p>${text}</p>`, plugin);
+      expect(
+        Array.from(html.matchAll(SPAN_TEXT_RE), ([, part]) => part)
+      ).toEqual(["👩🏽‍💻 ", "🇸🇬", "e\u0301", "!"]);
+      expect(delaysOf(html)).toEqual([20, 40, 60]);
+      expect(plugin.getLastRenderCharCount()).toBe(text.length);
+    });
+
+    it("keeps both edges of a long plain run attached to adjacent marks", async () => {
+      const plugin = createAnimatePlugin({ sep: "char" });
+      // U+0600 prepends to the next character, U+0301 extends the previous one.
+      const html = await processHtml("<p>\u0600A12345678e\u0301!</p>", plugin);
+      expect(
+        Array.from(html.matchAll(SPAN_TEXT_RE), ([, part]) => part)
+      ).toEqual(["\u0600A", ..."12345678", "e\u0301", "!"]);
+    });
+
+    it("does not replay a settled character when a later chunk extends it", async () => {
+      const timeline = createAnimateTimeline({ now: () => 0 });
+      const plugin = createAnimatePlugin({ sep: "char", timeline });
+      timeline.beginPass(0);
+      await processHtml("<p>👩</p>", plugin);
+      plugin.commit();
+      timeline.commitPass();
+
+      timeline.beginPass(500);
+      const html = await processHtml("<p>👩🏽‍💻!</p>", plugin);
+      const spans = [...html.matchAll(SPAN_TEXT_RE)];
+      expect(spans.map(([, part]) => part)).toEqual(["👩🏽‍💻", "!"]);
+      expect(spans[0]?.[0]).toMatch(ZERO_DURATION_RE);
+      expect(spans[1]?.[0]).not.toMatch(ZERO_DURATION_RE);
+      expect(timeline.mark()).toBe(540);
+    });
+
     it("should wrap each character in a span", async () => {
       const plugin = createAnimatePlugin({ sep: "char" });
       const result = await processHtml("<p>Hi there</p>", plugin);
@@ -130,12 +230,14 @@ describe("animate plugin", () => {
 
     it("should not animate text inside pre elements", async () => {
       const result = await processHtml("<pre>some code</pre>");
-      expect(result).not.toContain("data-sd-animate");
+      expect(result).toContain("data-sd-animate");
+      expect(result).not.toContain("<span");
     });
 
     it("should not animate text inside pre > code (fenced blocks)", async () => {
       const result = await processHtml("<pre><code>const x = 1</code></pre>");
-      expect(result).not.toContain("data-sd-animate");
+      expect(result).toContain("data-sd-animate");
+      expect(result).not.toContain("<span");
       expect(result).toContain("const x = 1");
     });
 
@@ -220,6 +322,17 @@ describe("animate plugin", () => {
   });
 
   describe("getLastRenderCharCount", () => {
+    it("counts source spaces without counting generated list padding", async () => {
+      const plugin = createAnimatePlugin();
+      const processor = unified()
+        .use(remarkParse)
+        .use(remarkRehype)
+        .use(plugin.rehypePlugin)
+        .use(rehypeStringify);
+      await processor.process("1. *One* **two**");
+      expect(plugin.getLastRenderCharCount()).toBe("One two".length);
+    });
+
     it("should return 0 before any render", () => {
       const plugin = createAnimatePlugin();
       expect(plugin.getLastRenderCharCount()).toBe(0);
@@ -261,7 +374,7 @@ describe("animate plugin", () => {
       const plugin = createAnimatePlugin();
       // First render: "Hello"
       await processHtml("<p>Hello</p>", plugin);
-      plugin.commit();
+      plugin.setPrevContentLength(plugin.getLastRenderCharCount());
 
       // Second render: "Hello world" — committed count drives the skip window
       const result = await processHtml("<p>Hello world</p>", plugin);
@@ -269,12 +382,52 @@ describe("animate plugin", () => {
       // "Hello" (chars 0-4) should have duration:0ms — already visible
       // " world" should have normal duration
       const spans = result.match(/--sd-duration:[^;"]*/g) ?? [];
-      expect(spans.some((s) => s.includes("0ms"))).toBe(true);
-      expect(spans.some((s) => s.includes("150ms"))).toBe(true);
+      expect(spans).toEqual(["--sd-duration:0ms", "--sd-duration:150ms"]);
     });
   });
 
   describe("stagger delay", () => {
+    it.each([
+      ["list marker", "<ul><li>Alpha beta", "</li></ul>", "li"],
+      [
+        "task checkbox",
+        '<ul><li><input type="checkbox">Alpha beta',
+        "</li></ul>",
+        "input",
+      ],
+      ["image", '<p><img src="/test.png">Alpha beta', "</p>", "img"],
+      ["rule", "<hr><p>Alpha beta", "</p>", "hr"],
+    ])("preserves a pending %s animation across updates", async (_name, prefix, suffix, selector) => {
+      let now = 1000;
+      const timeline = createAnimateTimeline({ now: () => now });
+      const plugin = createAnimatePlugin({ duration: 250, timeline });
+      timeline.beginPass(now);
+      const before = document.createElement("div");
+      before.innerHTML = await processHtml(prefix + suffix, plugin);
+      const style = before.querySelector(selector)?.getAttribute("style");
+      expect(style).toContain("250ms");
+      plugin.commit();
+      timeline.commitPass();
+
+      now += 50;
+      timeline.beginPass(now);
+      const after = document.createElement("div");
+      after.innerHTML = await processHtml(`${prefix} gamma${suffix}`, plugin);
+      expect(after.querySelector(selector)?.getAttribute("style")).toBe(style);
+      plugin.commit();
+      timeline.commitPass();
+
+      now += 500;
+      timeline.beginPass(now);
+      after.innerHTML = await processHtml(
+        `${prefix} gamma delta${suffix}`,
+        plugin
+      );
+      expect(after.querySelector(selector)?.getAttribute("style")).toContain(
+        "duration:0ms"
+      );
+    });
+
     it("should apply incremental delay to each word", async () => {
       const plugin = createAnimatePlugin({ stagger: 50 });
       const result = await processHtml("<p>Hello world foo</p>", plugin);
@@ -413,7 +566,7 @@ describe("animate plugin", () => {
       const result = await processHtml("<p>Hello world foo</p>", plugin);
       timeline.commitPass();
 
-      expect(delaysOf(result)).toEqual([70]);
+      expect(delaysOf(result)).toEqual([50, 70]);
     });
 
     it("per-plugin mark/rewind makes StrictMode double-rehype idempotent", async () => {
@@ -735,4 +888,65 @@ describe("animate plugin", () => {
       expect(hr).toContain("--sd-duration:0ms");
     });
   });
+});
+
+describe("code fence animation", () => {
+  it("reserves one timeline slot without changing highlighted code", async () => {
+    const plugin = createAnimatePlugin({ duration: 250, stagger: 10 });
+    const code = '<code><span class="token">const x = 1</span>\n</code>';
+    const result = await processHtml(
+      `<h3>Code example</h3><pre>${code}</pre><p>Following</p>`,
+      plugin
+    );
+    expect(delaysOf(result)).toEqual([10, 20, 30]);
+    expect(result).toContain(code);
+    expect(result.match(/data-sd-animate(?: |>|=)/g)).toHaveLength(4);
+  });
+
+  it("keeps code and following text timings when the fence grows", async () => {
+    let now = 1000;
+    const timeline = createAnimateTimeline({ now: () => now });
+    const plugin = createAnimatePlugin({
+      duration: 250,
+      stagger: 10,
+      timeline,
+    });
+    timeline.beginPass(now);
+    const initial = await processHtml(
+      "<pre><code>one</code></pre><p>Following</p>",
+      plugin
+    );
+    plugin.commit();
+    timeline.commitPass();
+    now += 50;
+    timeline.beginPass(now);
+    const growing = await processHtml(
+      "<pre><code>one two three four</code></pre><p>Following new</p>",
+      plugin
+    );
+    expect(delaysOf(initial)).toEqual([0, 10]);
+    expect(delaysOf(growing)).toEqual([0, 10]);
+    expect(growing.match(/--sd-duration:250ms/g)).toHaveLength(3);
+    plugin.commit();
+    timeline.commitPass();
+    now += 500;
+    timeline.beginPass(now);
+    const settled = await processHtml(
+      "<pre><code>one two three four five</code></pre><p>Following new</p>",
+      plugin
+    );
+    expect(settled.match(/--sd-duration:0ms/g)).toHaveLength(3);
+  });
+});
+
+it("schedules blocks against one clock even when rendering takes time", async () => {
+  let now = 1000;
+  const timeline = createAnimateTimeline({ now: () => now });
+  const heading = createAnimatePlugin({ stagger: 10, timeline });
+  const code = createAnimatePlugin({ stagger: 10, timeline });
+  timeline.beginPass(now);
+  await processHtml("<h3>Code example</h3>", heading);
+  now += 15;
+  const result = await processHtml("<pre><code>const x = 1</code></pre>", code);
+  expect(delaysOf(result)).toEqual([20]);
 });

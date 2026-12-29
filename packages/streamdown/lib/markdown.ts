@@ -3,13 +3,13 @@ import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";
 import type { ComponentType, JSX, ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import rehypeRaw from "rehype-raw";
 import remarkParse from "remark-parse";
 import type { Options as RemarkRehypeOptions } from "remark-rehype";
 import remarkRehype from "remark-rehype";
 import type { PluggableList } from "unified";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
+import { hasRawHtmlPlugin } from "./raw-html-plugins";
 import { remarkEscapeHtml } from "./remark/escape-html";
 
 export interface ExtraProps {
@@ -31,9 +31,12 @@ export type UrlTransform = (
 export type Components = {
   [Key in keyof JSX.IntrinsicElements]?:
     | ComponentType<JSX.IntrinsicElements[Key] & ExtraProps>
-    | keyof JSX.IntrinsicElements;
+    | keyof JSX.IntrinsicElements
+    | undefined;
 } & {
-  inlineCode?: ComponentType<JSX.IntrinsicElements["code"] & ExtraProps>;
+  inlineCode?:
+    | ComponentType<JSX.IntrinsicElements["code"] & ExtraProps>
+    | undefined;
   [key: string]:
     | ComponentType<Record<string, unknown> & ExtraProps>
     | keyof JSX.IntrinsicElements
@@ -41,26 +44,72 @@ export type Components = {
 };
 
 export interface Options {
-  allowElement?: AllowElement;
-  allowedElements?: readonly string[];
-  children?: string;
-  components?: Components;
-  disallowedElements?: readonly string[];
-  rehypePlugins?: PluggableList;
-  remarkPlugins?: PluggableList;
-  remarkRehypeOptions?: Readonly<RemarkRehypeOptions>;
-  skipHtml?: boolean;
-  unwrapDisallowed?: boolean;
-  urlTransform?: UrlTransform;
+  allowElement?: AllowElement | undefined;
+  allowedElements?: readonly string[] | undefined;
+  children?: string | undefined;
+  components?: Components | undefined;
+  disallowedElements?: readonly string[] | undefined;
+  rehypePlugins?: PluggableList | undefined;
+  remarkPlugins?: PluggableList | undefined;
+  remarkRehypeOptions?: Readonly<RemarkRehypeOptions> | undefined;
+  skipHtml?: boolean | undefined;
+  unwrapDisallowed?: boolean | undefined;
+  urlTransform?: UrlTransform | undefined;
 }
 
 // Stable references for common cases
 const EMPTY_PLUGINS: PluggableList = [];
 const DEFAULT_REMARK_REHYPE_OPTIONS = { allowDangerousHtml: true };
 
-// Plugin name cache for faster serialization
+// Function names do not distinguish closures or minified plugins.
 // biome-ignore lint/complexity/noBannedTypes: "Need Function type for plugin caching"
-const pluginNameCache = new WeakMap<Function, string>();
+const pluginIds = new WeakMap<Function, number>();
+let nextPluginId = 0;
+
+// biome-ignore lint/complexity/noBannedTypes: "Need Function type for plugin caching"
+const getPluginId = (plugin: Function): number => {
+  const cached = pluginIds.get(plugin);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const id = nextPluginId;
+  nextPluginId += 1;
+  pluginIds.set(plugin, id);
+  return id;
+};
+
+const serializeOptions = (options: unknown): string => {
+  const paths = new WeakMap<object, string[]>();
+  const callbacks: [string[], number][] = [];
+  const types: [string[], string][] = [];
+  const data = JSON.stringify(
+    options,
+    function (this: object, key, value: unknown) {
+      const parentPath = paths.get(this);
+      const path = parentPath ? [...parentPath, key] : [];
+      if (typeof value === "function") {
+        callbacks.push([path, getPluginId(value)]);
+        return value;
+      }
+      // JSON.stringify writes a RegExp, Map or Set as `{}`, so write its
+      // pattern or contents instead and record its type.
+      let serialized = value;
+      if (value instanceof RegExp) {
+        types.push([path, "RegExp"]);
+        serialized = String(value);
+      } else if (value instanceof Map || value instanceof Set) {
+        types.push([path, value instanceof Map ? "Map" : "Set"]);
+        serialized = [...value];
+      }
+      if (serialized !== null && typeof serialized === "object") {
+        paths.set(serialized, path);
+      }
+      return serialized;
+    }
+  );
+  // Separate callback and type paths from user data to avoid tag collisions.
+  return JSON.stringify([data, callbacks, types]);
+};
 
 // LRU Cache for unified processors
 class ProcessorCache {
@@ -88,7 +137,6 @@ class ProcessorCache {
     }
 
     // Optimize serialization for plugins
-    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: "Plugin serialization requires checking multiple plugin formats"
     const serializePlugins = (plugins: PluggableList | undefined): string => {
       if (!plugins || plugins.length === 0) {
         return "";
@@ -105,27 +153,19 @@ class ProcessorCache {
           // Plugin with options: [plugin, options]
           const [pluginFn, pluginOptions] = plugin;
           if (typeof pluginFn === "function") {
-            let name = pluginNameCache.get(pluginFn);
-            if (!name) {
-              name = pluginFn.name;
-              pluginNameCache.set(pluginFn, name);
-            }
-            result += name;
+            result += getPluginId(pluginFn);
           } else {
             result += String(pluginFn);
           }
           result += ":";
-          result += JSON.stringify(pluginOptions);
+          result += serializeOptions(pluginOptions);
         } else if (typeof plugin === "function") {
           // Plugin without options
-          let name = pluginNameCache.get(plugin);
-          if (!name) {
-            name = plugin.name;
-            pluginNameCache.set(plugin, name);
-          }
-          result += name;
+          result += getPluginId(plugin);
         } else {
-          result += String(plugin);
+          // Presets can contain nested plugins, options, and settings. String
+          // coercion collapses every preset to the same "[object Object]" key.
+          result += serializeOptions(plugin);
         }
       }
       return result;
@@ -134,10 +174,15 @@ class ProcessorCache {
     const rehypeKey = serializePlugins(rehypePlugins);
     const remarkKey = serializePlugins(remarkPlugins);
     const optionsKey = remarkRehypeOptions
-      ? JSON.stringify(remarkRehypeOptions)
+      ? serializeOptions(remarkRehypeOptions)
       : "";
 
-    const key = `${remarkKey}::${rehypeKey}::${optionsKey}`;
+    // Whether HTML is escaped depends on the raw-HTML plugin registry, so a
+    // plugin registered after first render must not reuse an escaping processor.
+    const rawKey =
+      rehypePlugins && hasRawHtmlPlugin(rehypePlugins) ? "raw" : "";
+
+    const key = `${remarkKey}::${rehypeKey}::${optionsKey}::${rawKey}`;
 
     // Cache the key in WeakMap for this options object
     this.keyCache.set(options, key);
@@ -204,18 +249,13 @@ const getCachedProcessor = (options: Readonly<Options>) => {
   return processor;
 };
 
-const hasRehypeRaw = (plugins: PluggableList): boolean =>
-  plugins.some((plugin) =>
-    Array.isArray(plugin) ? plugin[0] === rehypeRaw : plugin === rehypeRaw
-  );
-
 const createProcessor = (options: Readonly<Options>) => {
   const rehypePlugins = options.rehypePlugins || EMPTY_PLUGINS;
   const remarkPlugins = options.remarkPlugins || EMPTY_PLUGINS;
 
   // When rehype-raw is NOT present, escape HTML to display it as text
   // When rehype-raw IS present, HTML is processed normally
-  const finalRemarkPlugins = hasRehypeRaw(rehypePlugins)
+  const finalRemarkPlugins = hasRawHtmlPlugin(rehypePlugins)
     ? remarkPlugins
     : [...remarkPlugins, remarkEscapeHtml];
 

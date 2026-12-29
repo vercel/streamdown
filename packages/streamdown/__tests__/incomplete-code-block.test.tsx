@@ -100,6 +100,49 @@ describe("hasIncompleteCodeFence utility", () => {
     // Opening with tildes, closing with backticks should not close
     expect(hasIncompleteCodeFence("~~~\ncode\n```")).toBe(true);
   });
+
+  it.each([
+    "```",
+    "~~~",
+  ])("should not close a %s fence on a line with an info string", (fence) => {
+    const open = `${fence}md\n# Title\n${fence}js\nconst a = 1;\n`;
+    expect(hasIncompleteCodeFence(open)).toBe(true);
+    expect(hasIncompleteCodeFence(`${open}${fence}\n`)).toBe(false);
+  });
+
+  it.each([
+    "```",
+    "~~~",
+  ])("should only allow spaces and tabs after a closing %s fence", (fence) => {
+    const open = `${fence}\ncode\n${fence}`;
+    expect(hasIncompleteCodeFence(`${open}  `)).toBe(false);
+    expect(hasIncompleteCodeFence(`${open} \t\n`)).toBe(false);
+    expect(hasIncompleteCodeFence(`${open} text`)).toBe(true);
+    expect(hasIncompleteCodeFence(`${open}\u00a0`)).toBe(true);
+  });
+
+  it("should not open a backtick fence when the info string has backticks", () => {
+    expect(hasIncompleteCodeFence("```foo``` text")).toBe(false);
+    expect(hasIncompleteCodeFence("```foo``` text\n\n```js\ncode")).toBe(true);
+    expect(hasIncompleteCodeFence("```foo``` text\n\n```js\ncode\n```")).toBe(
+      false
+    );
+  });
+
+  it("should open a tilde fence when the info string has backticks", () => {
+    expect(hasIncompleteCodeFence("~~~ `foo` ~~~\ncode")).toBe(true);
+    expect(hasIncompleteCodeFence("~~~ `foo` ~~~\ncode\n~~~")).toBe(false);
+  });
+
+  it.each([
+    ["CRLF", "\r\n"],
+    ["CR", "\r"],
+  ])("should handle fences with %s line endings", (_name, eol) => {
+    const open = ["```md", "# Title", "```js", "const a = 1;", ""].join(eol);
+    expect(hasIncompleteCodeFence(open)).toBe(true);
+    expect(hasIncompleteCodeFence(`${open}\`\`\``)).toBe(false);
+    expect(hasIncompleteCodeFence(`${open}\`\`\`${eol}`)).toBe(false);
+  });
 });
 
 describe("hasTable utility", () => {
@@ -206,6 +249,77 @@ describe("useIsCodeFenceIncomplete hook", () => {
         isAnimating={false}
       >
         {"```javascript\nconst x = 1;"}
+      </Streamdown>
+    );
+
+    expect(capturedValue).toBe(false);
+  });
+});
+
+describe("useIsCodeFenceIncomplete while streaming", () => {
+  const streamLines = (lines: string[], eol = "\n") => {
+    let capturedValue: boolean | null = null;
+
+    const ContextCapture = (props: ExtraProps & { children?: ReactNode }) => {
+      capturedValue = useIsCodeFenceIncomplete();
+      return <code>{props.children}</code>;
+    };
+
+    const components = { code: ContextCapture };
+    const { rerender } = render(
+      <Streamdown components={components} isAnimating={true}>
+        {""}
+      </Streamdown>
+    );
+
+    return lines.map((_, index) => {
+      capturedValue = null;
+      rerender(
+        <Streamdown components={components} isAnimating={true}>
+          {lines.slice(0, index + 1).join(eol)}
+        </Streamdown>
+      );
+      return capturedValue;
+    });
+  };
+
+  it.each([
+    "```",
+    "~~~",
+  ])("should stay true until the closing %s fence arrives", (fence) => {
+    expect(
+      streamLines([`${fence}md\n# Title`, `${fence}js`, "const a = 1;", fence])
+    ).toEqual([true, true, true, false]);
+  });
+
+  it("should stay true until the closing fence in a CRLF footnote document", () => {
+    expect(
+      streamLines(
+        [
+          "Text[^1]\r\n\r\n[^1]: Note\r\n\r\n```md\r\n# Title",
+          "```js",
+          "const a = 1;",
+          "```\r\n",
+        ],
+        "\r\n"
+      )
+    ).toEqual([true, true, true, false]);
+  });
+
+  it("should be false for triple backtick inline code", () => {
+    let capturedValue: boolean | null = null;
+
+    const ContextCapture = (props: ExtraProps & { children?: ReactNode }) => {
+      capturedValue = useIsCodeFenceIncomplete();
+      return <code>{props.children}</code>;
+    };
+
+    render(
+      <Streamdown
+        components={{ inlineCode: ContextCapture }}
+        isAnimating={true}
+      >
+        {"```foo``` text"}
       </Streamdown>
     );
 

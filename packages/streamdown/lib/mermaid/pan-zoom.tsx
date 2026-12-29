@@ -255,11 +255,17 @@ export const PanZoom = ({
 
   const handleWheel = useCallback(
     (e: WheelEvent) => {
+      // With the zoom controls hidden (controls.mermaid.panZoom: false) there
+      // is no reset button, so a plain wheel scrolls the page past the diagram.
+      // Ctrl + wheel (and a trackpad pinch, sent as one) still zooms.
+      if (!(showControls || e.ctrlKey)) {
+        return;
+      }
       e.preventDefault();
       const delta = e.deltaY > 0 ? -zoomStep : zoomStep;
       handleZoom(delta);
     },
-    [handleZoom, zoomStep]
+    [handleZoom, showControls, zoomStep]
   );
 
   const handlePointerDown = useCallback(
@@ -409,7 +415,7 @@ export const PanZoom = ({
         <div
           className={cn(
             "absolute z-10 flex flex-col gap-1 rounded-md border border-border bg-background/80 p-1 supports-[backdrop-filter]:bg-background/70 supports-[backdrop-filter]:backdrop-blur-sm",
-            fullscreen ? "bottom-4 left-4" : "bottom-2 left-2"
+            fullscreen ? "start-4 bottom-4" : "start-2 bottom-2"
           )}
         >
           <button

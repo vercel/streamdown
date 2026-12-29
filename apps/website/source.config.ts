@@ -4,8 +4,7 @@ import {
   geistdocsMetaSchema,
 } from "@vercel/geistdocs/source-config";
 import { defineDocs } from "fumadocs-mdx/config";
-import rehypeKatex from "rehype-katex";
-import remarkMath from "remark-math";
+import { math } from "./lib/geistdocs/math";
 
 // You can customise Zod schemas for frontmatter and `meta.json` here
 // see https://fumadocs.dev/docs/mdx/collections
@@ -24,7 +23,7 @@ export const docs = defineDocs({
 
 export default defineGeistdocsSourceConfig({
   mdxOptions: {
-    remarkPlugins: [remarkMath],
-    rehypePlugins: (v) => [rehypeKatex, ...v],
+    remarkPlugins: [math.remarkPlugin],
+    rehypePlugins: (v) => [math.rehypePlugin, ...v],
   },
 });

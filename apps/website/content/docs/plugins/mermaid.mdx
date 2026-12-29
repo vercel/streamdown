@@ -276,10 +276,12 @@ gitGraph
 The Mermaid plugin uses these defaults:
 
 - `startOnLoad: false` - Diagrams render on demand
-- `theme: "default"` - Mermaid's default theme
+- `theme: "default"` - Default plugin theme
 - `securityLevel: "strict"` - Secure rendering
 - `fontFamily: "monospace"` - Consistent code-like typography
 - `suppressErrorRendering: true` - Prevents partial renders on errors
+
+By default, the plugin provides its own theme and font settings for backward compatibility. To use Mermaid's native theme and font defaults instead, enable the `useMermaidDefaults` option when creating the plugin.
 
 ### Theme Customization
 
@@ -373,13 +375,21 @@ For advanced configuration, use `createMermaidPlugin`:
 ```tsx
 import { createMermaidPlugin } from '@streamdown/mermaid';
 
+// Override the theme and font explicitly
 const mermaid = createMermaidPlugin({
   config: {
     theme: 'dark',
     fontFamily: 'monospace',
   },
 });
+
+// Use Mermaid's native theme and font defaults
+const nativeMermaid = createMermaidPlugin({
+  useMermaidDefaults: true,
+});
 ```
+
+When `useMermaidDefaults` is enabled, the plugin does not specify `theme` or `fontFamily`. You can still provide either property through `config` or the configuration passed to `getMermaid()`.
 
 ## Error Handling
 
@@ -428,11 +438,13 @@ export default function Page() {
 }
 ```
 
-The error component receives three props:
+The error component receives five props:
 
 - **error** (`string`) - The error message from Mermaid
 - **chart** (`string`) - The original Mermaid diagram code
+- **hasFallback** (`boolean`) - Whether a last valid diagram is still shown below the error, so you can render a more compact variant
 - **retry** (`() => void`) - Function to retry rendering the diagram
+- **cause** (`unknown`, optional) - The original value thrown by Mermaid. Its shape depends on the parser: Jison errors expose a `hash` (token, line, expected tokens), while Langium errors do not, so check the shape before reading properties.
 
 ### Example: Logging Errors
 
@@ -458,6 +470,10 @@ const ErrorWithLogging = ({
   );
 };
 ```
+
+## URL Restrictions
+
+When a `rehype-harden` entry in `rehypePlugins` restricts URLs or a `urlTransform` callback is provided, images and links inside a diagram follow it too, HTML labels are turned off, and diagram sources are capped at 50,000 characters. Set `mermaid={{ unsecureRawMermaidRender: true }}` to opt out. See [Mermaid Diagrams](/docs/security#mermaid-diagrams) in the security guide.
 
 ## Interactive Controls
 
@@ -756,7 +772,7 @@ The `language` property indicates which code block language triggers diagram ren
 - [Mermaid Documentation](https://mermaid.js.org/intro/) - Official docs
 - [Mermaid Live Editor](https://mermaid.live/) - Test diagrams online
 - [Syntax Reference](https://mermaid.js.org/intro/syntax-reference.html) - Complete syntax guide
-- [Mermaid Examples](https://mermaid.js.org/ecosystem/integrations.html) - Gallery of examples
+- [Mermaid Examples](https://mermaid.js.org/syntax/all-examples.html) - Gallery of examples
 
 ## Related Features
 

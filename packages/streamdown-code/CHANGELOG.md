@@ -1,5 +1,18 @@
 # @streamdown/code
 
+## 2.0.2
+
+### Patch Changes
+
+- 2974a7f: Highlight code with unnamed custom themes and keep colors separate when themes share a name.
+- a025b57: Load a language or theme again after it fails to load, instead of leaving its code blocks unhighlighted until the page reloads.
+
+## 2.0.1
+
+### Patch Changes
+
+- 7dcabc6: Support `exactOptionalPropertyTypes`: add `| undefined` to optional props in the plugin option types so possibly-`undefined` values can be forwarded to `createCodePlugin`, `createMathPlugin` and `createMermaidPlugin` without type errors
+
 ## 2.0.0
 
 ### Major Changes

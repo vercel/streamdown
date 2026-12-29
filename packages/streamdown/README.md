@@ -146,6 +146,16 @@ export default function Chat() {
 
 For more info, see the [documentation](https://streamdown.ai/docs).
 
+### Without raw HTML (`streamdown/core`)
+
+`streamdown` renders raw HTML through `rehype-raw`, which pulls in `parse5`. If you never render raw HTML, import from `streamdown/core`. It has the same API, but `rehype-raw` is not in its defaults and HTML is shown as escaped text:
+
+```tsx
+import { Streamdown } from "streamdown/core";
+```
+
+To add `rehype-raw` back with `streamdown/core`, call `registerRawHtmlPlugin(rehypeRaw)` and include it in `rehypePlugins`. Without the call, HTML stays escaped. See [Removing rehype-raw from your bundle](https://streamdown.ai/docs/security#removing-rehype-raw-from-your-bundle).
+
 ## `fallbackComponent` — fallback for missing map entries
 
 Streamdown ships built-in renderers for common markdown tags. For tags that are
