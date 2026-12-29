@@ -22,10 +22,28 @@ const MAX_WORD_CHARS = 32;
 const BOUNDARY_RE =
   /[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
-const isBoundary = (char: string): boolean => BOUNDARY_RE.test(char);
-
 const isHighSurrogate = (code: number): boolean =>
   code >= 0xd8_00 && code <= 0xdb_ff;
+
+const isLowSurrogate = (code: number): boolean =>
+  code >= 0xdc_00 && code <= 0xdf_ff;
+
+/**
+ * Whether the character at `index` is a boundary. Tests the full code point,
+ * since rarer Han characters (𠮷) are surrogate pairs.
+ */
+const isBoundaryAt = (text: string, index: number): boolean => {
+  const start =
+    index > 0 &&
+    isLowSurrogate(text.charCodeAt(index)) &&
+    isHighSurrogate(text.charCodeAt(index - 1))
+      ? index - 1
+      : index;
+  const codePoint = text.codePointAt(start);
+  return (
+    codePoint !== undefined && BOUNDARY_RE.test(String.fromCodePoint(codePoint))
+  );
+};
 
 /**
  * Visible length for a reveal head at `head`. Extends forward to the end of
@@ -39,16 +57,16 @@ export const snapToWord = (
 ): number => {
   let end = Math.min(Math.floor(head), text.length);
   const limit = Math.min(text.length, end + MAX_WORD_CHARS);
-  while (end < limit && !isBoundary(text.charAt(end))) {
+  while (end < limit && !isBoundaryAt(text, end)) {
     end += 1;
   }
   if (!final && end === text.length) {
     const floor = Math.max(0, end - MAX_WORD_CHARS);
-    while (end > floor && !isBoundary(text.charAt(end - 1))) {
+    while (end > floor && !isBoundaryAt(text, end - 1)) {
       end -= 1;
     }
   }
-  // Never split a surrogate pair at a MAX_WORD_CHARS cut.
+  // Never split a surrogate pair, at a MAX_WORD_CHARS cut or a head inside one.
   if (
     end > 0 &&
     end < text.length &&

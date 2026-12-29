@@ -21,6 +21,14 @@ describe("snapToWord", () => {
     expect(snapToWord("你好世界", 4, false)).toBe(4);
   });
 
+  it("treats a surrogate-pair Han character as its own unit", () => {
+    // 𠮷 (U+20BB7) is two UTF-16 units, so index 2 is inside it.
+    expect(snapToWord("田𠮷田", 1, false)).toBe(1);
+    expect(snapToWord("田𠮷田", 2, false)).toBe(1);
+    expect(snapToWord("田𠮷", 3, false)).toBe(3);
+    expect(snapToWord("ab𠮷", 0, true)).toBe(2);
+  });
+
   it("caps runs with no boundary", () => {
     expect(snapToWord("a".repeat(100), 0, true)).toBe(32);
     expect(snapToWord("a".repeat(100), 100, false)).toBe(68);
@@ -73,6 +81,14 @@ describe("createTextPacer", () => {
     pacer.update("playing guitar ", true, 10_500);
     pacer.advance(20_000);
     expect(pacer.visible).toBe("playing guitar ");
+  });
+
+  it("reveals a trailing surrogate-pair Han character while streaming", () => {
+    const pacer = createTextPacer("");
+    pacer.update("田𠮷", true, 0);
+    pacer.advance(500);
+    expect(pacer.visible).toBe("田𠮷");
+    expect(pacer.isRevealing).toBe(false);
   });
 
   it("shows everything shortly after the stream ends", () => {
