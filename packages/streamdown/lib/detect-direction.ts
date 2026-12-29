@@ -9,7 +9,7 @@ const RTL_PATTERN = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 const LETTER_PATTERN = /\p{L}/u;
 
 const FENCE_LINE =
-  /^[ \t>]*(?:[-+*][ \t]+|\d{1,9}[.)][ \t]+)?(`{3,}|~{3,})(.*)$/gm;
+  /^(?:[ \t>]|(?:[-+*]|\d{1,9}[.)])[ \t])*(`{3,}|~{3,})(.*)$/gm;
 
 // Match whole fence lines before looking for inline spans. A separate
 // fenced block must not turn a backtick run inside prose into a fence.

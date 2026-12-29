@@ -225,6 +225,13 @@ describe.each([
     expect(detect("> ```js\n> identifier\n> ```\nمرحبا")).toBe("rtl");
   });
 
+  it("ignores fenced code in nested lists and blockquotes", () => {
+    expect(detect("- > ~~~js\n  > identifier\n  > ~~~\n\nمرحبا")).toBe("rtl");
+    expect(detect("> 1. > ~~~js\n>    > identifier\n>    > ~~~\n\nمرحبا")).toBe(
+      "rtl"
+    );
+  });
+
   it("only closes a block with a sufficiently long matching run", () => {
     expect(detect("````js\n```\nidentifier\n`````\nمرحبا")).toBe("rtl");
     expect(detect("- ~~~js\n  ```\n  identifier\n  ~~~\nمرحبا")).toBe("rtl");
