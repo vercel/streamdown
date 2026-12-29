@@ -187,6 +187,7 @@ export const PanZoom = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const hasUserInteractedRef = useRef(false);
+  const interactedBeforePanRef = useRef(false);
   const [baseZoom, setBaseZoom] = useState(initialZoom);
   const [effectiveMinZoom, setEffectiveMinZoom] = useState(minZoom);
   const [zoom, setZoom] = useState(initialZoom);
@@ -198,6 +199,11 @@ export const PanZoom = ({
   // Height is independent of the fitted scale transform so the card doesn't balloon
   // with the SVG's native size. Capped by max-height CSS when tall.
   const [viewportHeight, setViewportHeight] = useState<number | null>(null);
+
+  // On touch, an up/down swipe over an inline diagram scrolls the page, and only
+  // a sideways one pans. Once zoomed in, a finger pans in every direction.
+  // Half a step of tolerance, because zooming in and back out can round up.
+  const touchScrollsPage = !fullscreen && zoom < baseZoom + zoomStep / 2;
 
   const applyFit = useCallback(
     (nextContentSize: { height: number; width: number }) => {
@@ -255,17 +261,21 @@ export const PanZoom = ({
 
   const handleWheel = useCallback(
     (e: WheelEvent) => {
-      // With the zoom controls hidden (controls.mermaid.panZoom: false) there
-      // is no reset button, so a plain wheel scrolls the page past the diagram.
-      // Ctrl + wheel (and a trackpad pinch, sent as one) still zooms.
-      if (!(showControls || e.ctrlKey)) {
-        return;
+      // An inline diagram must not trap the page's scroll, so only Ctrl/Cmd +
+      // wheel (and a trackpad pinch, sent as Ctrl + wheel) zooms it. Fullscreen
+      // has nothing to scroll, so a plain wheel zooms there too, unless the zoom
+      // controls are hidden or the scroll is sideways.
+      if (!(e.ctrlKey || e.metaKey)) {
+        const isSideways = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+        if (!(fullscreen && showControls) || isSideways) {
+          return;
+        }
       }
       e.preventDefault();
       const delta = e.deltaY > 0 ? -zoomStep : zoomStep;
       handleZoom(delta);
     },
-    [handleZoom, showControls, zoomStep]
+    [fullscreen, handleZoom, showControls, zoomStep]
   );
 
   const handlePointerDown = useCallback(
@@ -275,6 +285,7 @@ export const PanZoom = ({
         return;
       }
       setIsPanning(true);
+      interactedBeforePanRef.current = hasUserInteractedRef.current;
       hasUserInteractedRef.current = true;
       setPanStart({ x: e.clientX, y: e.clientY });
       setPanStartPosition(pan);
@@ -295,13 +306,16 @@ export const PanZoom = ({
       }
       e.preventDefault();
       const deltaX = e.clientX - panStart.x;
-      const deltaY = e.clientY - panStart.y;
+      const deltaY =
+        touchScrollsPage && e.pointerType === "touch"
+          ? 0
+          : e.clientY - panStart.y;
       setPan({
         x: panStartPosition.x + deltaX,
         y: panStartPosition.y + deltaY,
       });
     },
-    [isPanning, panStart, panStartPosition]
+    [isPanning, panStart, panStartPosition, touchScrollsPage]
   );
 
   const handlePointerUp = useCallback((e: PointerEvent) => {
@@ -312,6 +326,17 @@ export const PanZoom = ({
       target.releasePointerCapture(e.pointerId);
     }
   }, []);
+
+  // The browser cancels the pointer when it takes the swipe to scroll the page:
+  // undo what the diagram did with it.
+  const handlePointerCancel = useCallback(
+    (e: PointerEvent) => {
+      handlePointerUp(e);
+      setPan(panStartPosition);
+      hasUserInteractedRef.current = interactedBeforePanRef.current;
+    },
+    [handlePointerUp, panStartPosition]
+  );
 
   useEffect(() => {
     setEffectiveMinZoom(minZoom);
@@ -382,16 +407,16 @@ export const PanZoom = ({
         passive: false,
       });
       content.addEventListener("pointerup", handlePointerUp);
-      content.addEventListener("pointercancel", handlePointerUp);
+      content.addEventListener("pointercancel", handlePointerCancel);
 
       return () => {
         document.body.style.userSelect = "";
         content.removeEventListener("pointermove", handlePointerMove);
         content.removeEventListener("pointerup", handlePointerUp);
-        content.removeEventListener("pointercancel", handlePointerUp);
+        content.removeEventListener("pointercancel", handlePointerCancel);
       };
     }
-  }, [isPanning, handlePointerMove, handlePointerUp]);
+  }, [isPanning, handlePointerCancel, handlePointerMove, handlePointerUp]);
 
   const viewportStyle: CSSProperties | undefined =
     !fullscreen && isAutoFit && viewportHeight != null
@@ -465,7 +490,7 @@ export const PanZoom = ({
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
           transformOrigin: "center center",
-          touchAction: "none",
+          touchAction: touchScrollsPage ? "pan-y" : "none",
           willChange: "transform",
         }}
       >
