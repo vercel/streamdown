@@ -284,9 +284,12 @@ export const extractTableDataFromElement = (
     tokenMap.headers.push(tokens);
   }
 
-  // Extract rows
-  const bodyRows = tableElement.querySelectorAll(":scope > tbody > tr");
-  for (const row of bodyRows) {
+  // Browsers display the footer last even when it precedes the body in the HTML.
+  const dataRows = [
+    ...tableElement.querySelectorAll(":scope > tbody > tr"),
+    ...tableElement.querySelectorAll(":scope > tfoot > tr"),
+  ];
+  for (const row of dataRows) {
     const rowData: string[] = [];
     const rowTokens: CellToken[][] = [];
     // Row headers (<th scope="row">) are content too, so keep them in order
