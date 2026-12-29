@@ -281,9 +281,9 @@ describe("PanZoom", () => {
     expect(content).toBeTruthy();
   });
 
-  it("should set touch-action none on content", () => {
+  it("should set touch-action none on content in fullscreen", () => {
     const { container } = render(
-      <PanZoom>
+      <PanZoom fullscreen={true}>
         <div>Content</div>
       </PanZoom>
     );
