@@ -214,6 +214,30 @@ describe.each([
     }
   });
 
+  it("ignores a fence example when prose continues on another line", () => {
+    const line = "(```` ```javascript ````) مرحبا";
+    expect(detect(`${line}\nمرحبا`)).toBe("rtl");
+    expect(detect(`${line}\r\n!`)).toBe("rtl");
+  });
+
+  it("still ignores closed, indented and quoted fenced blocks", () => {
+    expect(detect("  ~~~js\nidentifier\n  ~~~\nمرحبا")).toBe("rtl");
+    expect(detect("> ```js\n> identifier\n> ```\nمرحبا")).toBe("rtl");
+  });
+
+  it("only closes a block with a sufficiently long matching run", () => {
+    expect(detect("````js\n```\nidentifier\n`````\nمرحبا")).toBe("rtl");
+    expect(detect("- ~~~js\n  ```\n  identifier\n  ~~~\nمرحبا")).toBe("rtl");
+  });
+
+  it("keeps inline examples intact beside a separate fenced block", () => {
+    const prose = "(```` ```javascript ````) مرحبا";
+    const block = "```js\nidentifier\n```";
+    expect(detect(`${prose}\n\n${block}`)).toBe("rtl");
+    expect(detect(`${block}\n\n${prose}`)).toBe("rtl");
+    expect(detect(`${prose}\n\n~~~js\nidentifier\n~~~`)).toBe("rtl");
+  });
+
   it("keeps text after unmatched runs and skips later complete spans", () => {
     expect(detect("``identifier` مرحبا")).toBe("ltr");
     expect(detect("`identifier`` مرحبا")).toBe("ltr");

@@ -8,7 +8,35 @@ const RTL_PATTERN = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
 
 const LETTER_PATTERN = /\p{L}/u;
 
-const LINE_BREAK_PATTERN = /[\r\n]/u;
+const FENCE_LINE =
+  /^[ \t>]*(?:[-+*][ \t]+|\d{1,9}[.)][ \t]+)?(`{3,}|~{3,})(.*)$/gm;
+
+// Match whole fence lines before looking for inline spans. A separate
+// fenced block must not turn a backtick run inside prose into a fence.
+const stripCodeBlocks = (text: string): string => {
+  if (!(text.includes("```") || text.includes("~~~"))) {
+    return text;
+  }
+  let start = 0;
+  let marker = "";
+  let cursor = 0;
+  let result = "";
+  for (const line of text.matchAll(FENCE_LINE)) {
+    const run = line[1];
+    const info = line[2];
+    if (!marker) {
+      if (run[0] !== "`" || !info.includes("`")) {
+        marker = run;
+        start = line.index;
+      }
+    } else if (run.startsWith(marker) && !info.trim()) {
+      result += text.slice(cursor, start);
+      cursor = line.index + line[0].length;
+      marker = "";
+    }
+  }
+  return result + text.slice(cursor);
+};
 
 const FENCE_MARKERS = ["```", "~~~"] as const;
 const FENCE_LENGTH = 3;
@@ -137,10 +165,7 @@ const stripHtmlComments = (text: string): string => {
  * @returns "rtl" if RTL strong characters are the majority, "ltr" otherwise
  */
 const detectDirection = (text: string, byMajority: boolean): "ltr" | "rtl" => {
-  // A single line has no closing fence. Preserve full inline delimiter runs.
-  const withoutCode = stripInlineCode(
-    LINE_BREAK_PATTERN.test(text.trimEnd()) ? stripFencedCode(text) : text
-  );
+  const withoutCode = stripInlineCode(stripCodeBlocks(text));
   const stripped = stripHtmlComments(withoutCode)
     .replace(/<\/?[A-Za-z][\w:-]*(?:\/|\s(?:"[^"]*"|'[^']*'|[^"'<>])*)?>/g, "") // HTML / custom tags
     .replace(/^#{1,6}\s+/gm, "") // headings
