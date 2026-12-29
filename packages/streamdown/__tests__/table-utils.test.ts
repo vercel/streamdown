@@ -58,6 +58,48 @@ describe("Table Utils", () => {
       ]);
     });
 
+    it("includes the totals shown in a rendered table footer in every export", () => {
+      const { container } = render(
+        createElement(
+          Streamdown,
+          null,
+          "<table><thead><tr><th>Item</th><th>Price</th></tr></thead>" +
+            "<tbody><tr><td>Pen</td><td>3</td></tr></tbody>" +
+            '<tfoot><tr><th scope="row">Total</th><td>3</td></tr></tfoot></table>'
+        )
+      );
+      const table = container.querySelector("table") as HTMLTableElement;
+      expect(table.tFoot?.textContent).toBe("Total3");
+
+      const data = extractTableDataFromElement(table);
+      expect(tableDataToCSV(data)).toBe("Item,Price\nPen,3\nTotal,3");
+      expect(tableDataToTSV(data)).toBe("Item\tPrice\nPen\t3\nTotal\t3");
+      expect(tableDataToMarkdown(data)).toBe(
+        "| Item | Price |\n| --- | --- |\n| Pen | 3 |\n| Total | 3 |"
+      );
+    });
+
+    it("exports footer rows after all body rows even when the footer comes first in the markup", () => {
+      tableElement.innerHTML = `
+        <tfoot>
+          <tr><th>Subtotal</th><td>5</td></tr>
+          <tr><th>Total</th><td>6</td></tr>
+        </tfoot>
+        <tbody><tr><td>Pen</td><td>3</td></tr></tbody>
+        <tbody><tr><td>Card</td><td>2</td></tr></tbody>
+      `;
+
+      expect(extractTableDataFromElement(tableElement)).toEqual({
+        headers: [],
+        rows: [
+          ["Pen", "3"],
+          ["Card", "2"],
+          ["Subtotal", "5"],
+          ["Total", "6"],
+        ],
+      });
+    });
+
     it("keeps exports scoped to the selected table when tables are nested", () => {
       const nested =
         "<table><thead><tr><th>USD </th></tr></thead><tbody><tr><td>10</td></tr></tbody></table>";
