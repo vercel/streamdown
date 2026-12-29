@@ -1243,14 +1243,13 @@ describe("Table Utils", () => {
     });
 
     it.each([
-      false,
-      true,
-    ])("should reject sparse expansion with headers=%s", (hasHeaders) => {
+      0, 1, 1000,
+    ])("should reject sparse expansion with %i headers", (headerCount) => {
       const wideRow = Array.from({ length: 1000 }, () => "x");
       const shortRows = Array.from({ length: 1000 }, () => ["y"]);
       expect(() =>
         tableDataToMarkdown({
-          headers: hasHeaders ? wideRow : [],
+          headers: wideRow.slice(0, headerCount),
           // Put the widest row last to cover width discovery before budgeting.
           rows: [...shortRows, wideRow],
         })
@@ -1327,7 +1326,7 @@ describe("Table Utils", () => {
       expect(result).toBe("| Header1 | Header2 |\n| --- | --- |");
     });
 
-    it("should handle rows with more cells than headers", () => {
+    it("keeps cells beyond the last header when Markdown is rendered", () => {
       const data: TableData = {
         headers: ["Col1", "Col2"],
         rows: [["A", "B", "C", "D"]],
@@ -1335,9 +1334,16 @@ describe("Table Utils", () => {
 
       const result = tableDataToMarkdown(data);
 
-      // The function only includes cells up to the number of headers
-      // Extra cells are ignored during the mapping
-      expect(result).toBe("| Col1 | Col2 |\n| --- | --- |\n| A | B | C | D |");
+      expect(result).toBe(
+        "| Col1 | Col2 |  |  |\n| --- | --- | --- | --- |\n| A | B | C | D |"
+      );
+      const container = document.createElement("div");
+      container.innerHTML = marked.parse(result) as string;
+      const table = container.querySelector("table") as HTMLTableElement;
+      expect(extractTableDataFromElement(table)).toEqual({
+        headers: ["Col1", "Col2", "", ""],
+        rows: data.rows,
+      });
     });
 
     it("should convert cell newlines to <br> for single-line table rows", () => {
