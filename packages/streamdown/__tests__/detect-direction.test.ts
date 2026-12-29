@@ -195,6 +195,64 @@ describe("detectStreamingTextDirection", () => {
   });
 });
 
+describe.each([
+  detectTextDirection,
+  detectStreamingTextDirection,
+])("%s inline code", (detect) => {
+  it("ignores code delimited by matching backtick runs", () => {
+    expect(detect("``identifier`` مرحبا")).toBe("rtl");
+    expect(detect("``identifier`x`` مرحبا")).toBe("rtl");
+    expect(detect("``معرفطويلجدا`` hello")).toBe("ltr");
+    expect(detect("``identifier\nmore`` مرحبا")).toBe("rtl");
+    expect(detect("````identifier```more```` مرحبا")).toBe("rtl");
+  });
+
+  it("ignores a fence example inside inline code before trailing whitespace", () => {
+    const line = "(```` ```javascript ````) مرحبا";
+    for (const ending of ["", "\n", "\r\n", "\n \n"]) {
+      expect(detect(line + ending)).toBe("rtl");
+    }
+  });
+
+  it("ignores a fence example when prose continues on another line", () => {
+    const line = "(```` ```javascript ````) مرحبا";
+    expect(detect(`${line}\nمرحبا`)).toBe("rtl");
+    expect(detect(`${line}\r\n!`)).toBe("rtl");
+  });
+
+  it("still ignores closed, indented and quoted fenced blocks", () => {
+    expect(detect("  ~~~js\nidentifier\n  ~~~\nمرحبا")).toBe("rtl");
+    expect(detect("> ```js\n> identifier\n> ```\nمرحبا")).toBe("rtl");
+  });
+
+  it("ignores fenced code in nested lists and blockquotes", () => {
+    expect(detect("- > ~~~js\n  > identifier\n  > ~~~\n\nمرحبا")).toBe("rtl");
+    expect(detect("> 1. > ~~~js\n>    > identifier\n>    > ~~~\n\nمرحبا")).toBe(
+      "rtl"
+    );
+  });
+
+  it("only closes a block with a sufficiently long matching run", () => {
+    expect(detect("````js\n```\nidentifier\n`````\nمرحبا")).toBe("rtl");
+    expect(detect("- ~~~js\n  ```\n  identifier\n  ~~~\nمرحبا")).toBe("rtl");
+  });
+
+  it("keeps inline examples intact beside a separate fenced block", () => {
+    const prose = "(```` ```javascript ````) مرحبا";
+    const block = "```js\nidentifier\n```";
+    expect(detect(`${prose}\n\n${block}`)).toBe("rtl");
+    expect(detect(`${block}\n\n${prose}`)).toBe("rtl");
+    expect(detect(`${prose}\n\n~~~js\nidentifier\n~~~`)).toBe("rtl");
+  });
+
+  it("keeps text after unmatched runs and skips later complete spans", () => {
+    expect(detect("``identifier` مرحبا")).toBe("ltr");
+    expect(detect("`identifier`` مرحبا")).toBe("ltr");
+    expect(detect("`` `identifier` مرحبا")).toBe("rtl");
+    expect(detect("\\`identifier` مرحبا")).toBe("ltr");
+  });
+});
+
 describe("stripFencedCode", () => {
   // The regex this replaced (CodeQL js/polynomial-redos). Kept as the
   // reference behavior.
