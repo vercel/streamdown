@@ -604,13 +604,14 @@ const getMarkdownColumnCount = (
   let columnCount = headers.length;
   for (const [r, row] of rows.entries()) {
     countRow(row, tokens?.rows[r]);
-    if (headers.length === 0) {
-      columnCount = Math.max(columnCount, row.length);
-    }
+    columnCount = Math.max(columnCount, row.length);
   }
 
-  cellCount += columnCount * (headers.length === 0 ? 2 : 1);
-  outputSize += columnCount * (headers.length === 0 ? 9 : 6);
+  // GFM ignores cells beyond the header width. Budget the missing header
+  // cells and the full separator row before padding the table.
+  const headerPadding = columnCount - headers.length;
+  cellCount += columnCount + headerPadding;
+  outputSize += columnCount * 6 + headerPadding * 3;
   checkBudget();
   // Budget the rectangular output, not just the sparse input. Do this before
   // allocating any padded rows, including when a late row sets the width.
@@ -627,8 +628,7 @@ export const tableDataToMarkdown = (data: TableData) => {
   const { headers, rows } = data;
   const tokens = tableTokens.get(data);
 
-  // A GFM table needs a header row. When the source has none (e.g. a raw HTML
-  // table with only a <tbody>), emit an empty one so no cell is lost.
+  // A GFM table needs a header row, even when the source has none.
   const columnCount = getMarkdownColumnCount(data, tokens);
 
   if (columnCount === 0) {
@@ -639,7 +639,7 @@ export const tableDataToMarkdown = (data: TableData) => {
   const markdownRows: string[] = new Array(rows.length + 2);
   let rowIndex = 0;
 
-  // Add headers (an empty header row when there are none)
+  // Pad the header to the widest row.
   const escapedHeaders = new Array(columnCount);
   for (let i = 0; i < columnCount; i += 1) {
     escapedHeaders[i] =
@@ -663,12 +663,10 @@ export const tableDataToMarkdown = (data: TableData) => {
   for (const [r, row] of rows.entries()) {
     // The preflight budget includes padding, so preserve explicit empty cells
     // without allowing sparse input to trigger unbounded expansion.
-    const escapedRow = Array.from(
-      { length: Math.max(columnCount, row.length) },
-      (_, i) =>
-        i < row.length
-          ? escapeCellKeepingTokens(row[i], tokens?.rows[r]?.[i])
-          : ""
+    const escapedRow = Array.from({ length: columnCount }, (_, i) =>
+      i < row.length
+        ? escapeCellKeepingTokens(row[i], tokens?.rows[r]?.[i])
+        : ""
     );
     markdownRows[rowIndex] = `| ${escapedRow.join(" | ")} |`;
     rowIndex += 1;
