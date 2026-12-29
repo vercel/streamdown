@@ -466,13 +466,14 @@ const isAutolinkPrefix = (cell: string, index: number): boolean =>
 
 // Helper function to properly escape markdown table cells
 // Must escape backslashes first, then pipes to avoid incomplete escaping
-export const escapeMarkdownTableCell = (cell: string): string => {
+export const escapeMarkdownTableCell = (input: string): string => {
   // OPTIMIZATION: Fast path for cells that don't need escaping - check chars directly
   let needsEscaping = false;
-  for (const char of cell) {
+  for (const char of input) {
     if (
       markdownTableEscapes.has(char) ||
       char === "\n" ||
+      char === "\r" ||
       char === "&" ||
       char === "<" ||
       char === ">"
@@ -483,9 +484,10 @@ export const escapeMarkdownTableCell = (cell: string): string => {
   }
 
   if (!needsEscaping) {
-    return cell;
+    return input;
   }
 
+  const cell = input.replace(lineEndingPattern, "\n");
   const parts: string[] = [];
   for (let index = 0; index < cell.length; index += 1) {
     const char = cell[index];

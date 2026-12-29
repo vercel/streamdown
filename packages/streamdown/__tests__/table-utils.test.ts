@@ -1352,6 +1352,17 @@ describe("Table Utils", () => {
         "| Description |\n| --- |\n| Paragraph one.<br>Paragraph two. |"
       );
     });
+
+    it("should keep CR and CRLF inside Markdown table cells", () => {
+      const markdown = tableDataToMarkdown({
+        headers: ["Item\rname", "Count"],
+        rows: [["Apple\r\nPear", "3"]],
+      });
+
+      expect(markdown).toBe(
+        "| Item<br>name | Count |\n| --- | --- |\n| Apple<br>Pear | 3 |"
+      );
+    });
   });
 
   describe("table images", () => {
