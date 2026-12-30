@@ -12,8 +12,14 @@ export function useAnimationDrain(
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: New content or animation settings can replace the DOM animations being drained.
   useLayoutEffect(() => {
+    const active = enabled && isAnimating;
+    // Content changes must resample a pending drain, but writing the same
+    // state on every chunk can schedule a nested commit before paint.
+    if (active === retained) {
+      return;
+    }
     if (!enabled || isAnimating) {
-      setRetained(enabled && isAnimating);
+      setRetained(active);
       return;
     }
 
@@ -45,7 +51,7 @@ export function useAnimationDrain(
     return () => {
       cancelled = true;
     };
-  }, [isAnimating, enabled, animatedKey, content]);
+  }, [isAnimating, enabled, animatedKey, content, retained]);
 
   return { containerRef, animateText: enabled && (isAnimating || retained) };
 }
