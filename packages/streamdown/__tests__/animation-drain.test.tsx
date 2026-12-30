@@ -1,6 +1,6 @@
 import process from "node:process";
 import { act, render } from "@testing-library/react";
-import { StrictMode } from "react";
+import { Profiler, StrictMode } from "react";
 import { describe, expect, it } from "vitest";
 import { Streamdown } from "../index";
 
@@ -31,6 +31,29 @@ function message(text: string, streaming: boolean) {
 }
 
 describe("animation drain", () => {
+  it.each([
+    { animated: false, isAnimating: true, mode: "streaming" },
+    { animated: true, isAnimating: true, mode: "streaming" },
+    { animated: true, isAnimating: false, mode: "streaming" },
+    { animated: true, isAnimating: false, mode: "static" },
+  ] as const)("avoids nested commits on content updates ($mode, animated=$animated, isAnimating=$isAnimating)", (props) => {
+    const phases: string[] = [];
+    const renderText = (text: string) => (
+      <Profiler id="stream" onRender={(_, phase) => phases.push(phase)}>
+        <Streamdown {...props}>{text}</Streamdown>
+      </Profiler>
+    );
+    const { container, rerender } = render(renderText("A"));
+    // Starting an animation can legitimately update the retained state.
+    phases.length = 0;
+    for (const text of ["Al", "Alp", "Alph", "Alpha"]) {
+      rerender(renderText(text));
+      expect(container.textContent).toBe(text);
+    }
+    expect(phases).toContain("update");
+    expect(phases).not.toContain("nested-update");
+  });
+
   it("retains pending words after streaming ends and cleans up after every animation finishes", async () => {
     const first = pendingAnimation();
     const last = pendingAnimation();
