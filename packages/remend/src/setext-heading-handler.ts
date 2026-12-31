@@ -2,14 +2,10 @@
 // Setext headings use --- or === on the line below text to create headings
 // During streaming, partial list items (like "-") can be misinterpreted as setext heading underlines
 
-import { getScan } from "./scan";
+import { getScan, skipContainerPrefix } from "./scan";
 
 // Regex patterns defined at top level for performance
-const DASH_ONLY_PATTERN = /^-{1,2}$/;
-const DASH_WITH_SPACE_PATTERN = /^[\s]*-{1,2}[\s]+$/;
-const EMPTY_DASH_LIST_PATTERN = /^[ \t]*-[ \t]+$/;
-const EQUALS_ONLY_PATTERN = /^={1,2}$/;
-const EQUALS_WITH_SPACE_PATTERN = /^[\s]*={1,2}[\s]+$/;
+const PARTIAL_UNDERLINE_PATTERN = /^[ \t]*(?:-{1,2}|={1,2})[ \t]*$/;
 const LIST_ITEM_PATTERN = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?: +|\t)/;
 const BLOCKQUOTE_PATTERN = /^ {0,3}>/;
 const LEADING_WHITESPACE_PATTERN = /^[ \t]*/;
@@ -51,6 +47,35 @@ const startsOrderedList = (previousLines: string[]): boolean => {
   return true;
 };
 
+// Track content columns from the outer list inwards. A marker four or
+// more columns in can start a nested item, but only if its parent supplies
+// enough indentation. Otherwise it is code.
+const listContentIndent = (lines: string[]): number => {
+  const columns: number[] = [];
+  const currentIndent = () => columns.at(-1) ?? 0;
+  let afterBlank = false;
+  for (const line of lines) {
+    if (line.trim() === "") {
+      afterBlank = true;
+      continue;
+    }
+    const { listIndent } = skipContainerPrefix(line, 0, line.length);
+    // Lazy paragraph continuations need no indentation. A new item or a
+    // paragraph after a blank line must be indented into its parent.
+    if (listIndent || afterBlank) {
+      const indent = indentationWidth(line);
+      while (currentIndent() > indent) {
+        columns.pop();
+      }
+      if (listIndent && indent < currentIndent() + 4) {
+        columns.push(listIndent);
+      }
+    }
+    afterBlank = false;
+  }
+  return currentIndent();
+};
+
 // A setext underline cannot be a lazy continuation line. When the previous
 // line is a list item or block quote and the dash is not indented into it,
 // the dash starts a new list item, so no heading can form.
@@ -66,7 +91,15 @@ const isOutsidePreviousContainer = (
     }
     return indentationWidth(lastLine) < listItem[0].length;
   }
-  return BLOCKQUOTE_PATTERN.test(previousLine);
+  const indent = indentationWidth(lastLine);
+  if (BLOCKQUOTE_PATTERN.test(previousLine)) {
+    return true;
+  }
+  if (indent < 4) {
+    return false;
+  }
+  const relativeIndent = indent - listContentIndent(previousLines);
+  return relativeIndent < 0 || relativeIndent >= 4;
 };
 
 // Counts up to `maxDepth` block quote markers that open a line, each after
@@ -145,24 +178,9 @@ export const handleIncompleteSetextHeading = (text: string): string => {
   const last = splitQuoteMarkers(text.substring(lastNewlineIndex + 1));
   const lastLine = last.rest;
 
-  // Check if last line is only dashes or equals (potential setext heading underline)
-  // We need to check for patterns like: "-", "--", "=", "=="
-  // But NOT "---" or "===" (which are valid horizontal rules / setext headings)
-  // If there's trailing space after them, it already breaks the pattern,
-  // except for a single dash: "- " is an empty list item, which can't
-  // interrupt a paragraph, so it still underlines the line before it
-  const trimmedLastLine = lastLine.trim();
-  const isDashUnderline =
-    DASH_ONLY_PATTERN.test(trimmedLastLine) &&
-    (!lastLine.match(DASH_WITH_SPACE_PATTERN) ||
-      EMPTY_DASH_LIST_PATTERN.test(lastLine));
-  const isEqualsUnderline =
-    EQUALS_ONLY_PATTERN.test(trimmedLastLine) &&
-    !lastLine.match(EQUALS_WITH_SPACE_PATTERN);
-
-  // Bail out before scanning the rest of the text, since this runs on every
-  // streamed chunk
-  if (!(isDashUnderline || isEqualsUnderline)) {
+  // Spaces and tabs after a setext underline still turn the previous
+  // paragraph into a heading. Leave runs of three or more markers intact.
+  if (!PARTIAL_UNDERLINE_PATTERN.test(lastLine)) {
     return text;
   }
 
