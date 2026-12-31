@@ -44,6 +44,8 @@ describe("setext heading handling", () => {
 
   it.each([
     "    value\n    --  ",
+    "    - code\n      --  ",
+    "- outer\n\n      - code\n        --  ",
     "- step\n\n      code\n      --  ",
     "- step\n\nparagraph\n    --  ",
   ])("leaves deeply indented markers outside a heading alone: %j", (text) => {
@@ -52,6 +54,9 @@ describe("setext heading handling", () => {
 
   it.each([
     "100. Step\n     continued\n     --  ",
+    "- outer\n    - inner\n      --",
+    "- outer\n    - inner\n      continued\n      --  ",
+    "- outer\n    - inner\n\n  next paragraph\n    ==\t",
     "- step\ncontinued\n    --",
     "- step\ncontinued\n\t==\t",
     "- step\n\n    next paragraph\n    --  ",

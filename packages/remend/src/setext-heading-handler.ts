@@ -2,7 +2,7 @@
 // Setext headings use --- or === on the line below text to create headings
 // During streaming, partial list items (like "-") can be misinterpreted as setext heading underlines
 
-import { getScan } from "./scan";
+import { getScan, skipContainerPrefix } from "./scan";
 
 // Regex patterns defined at top level for performance
 const PARTIAL_UNDERLINE_PATTERN = /^[ \t]*(?:-{1,2}|={1,2})[ \t]*$/;
@@ -47,6 +47,35 @@ const startsOrderedList = (previousLines: string[]): boolean => {
   return true;
 };
 
+// Track content columns from the outer list inwards. A marker four or
+// more columns in can start a nested item, but only if its parent supplies
+// enough indentation. Otherwise it is code.
+const listContentIndent = (lines: string[]): number => {
+  const columns: number[] = [];
+  const currentIndent = () => columns.at(-1) ?? 0;
+  let afterBlank = false;
+  for (const line of lines) {
+    if (line.trim() === "") {
+      afterBlank = true;
+      continue;
+    }
+    const { listIndent } = skipContainerPrefix(line, 0, line.length);
+    // Lazy paragraph continuations need no indentation. A new item or a
+    // paragraph after a blank line must be indented into its parent.
+    if (listIndent || afterBlank) {
+      const indent = indentationWidth(line);
+      while (currentIndent() > indent) {
+        columns.pop();
+      }
+      if (listIndent && indent < currentIndent() + 4) {
+        columns.push(listIndent);
+      }
+    }
+    afterBlank = false;
+  }
+  return currentIndent();
+};
+
 // A setext underline cannot be a lazy continuation line. When the previous
 // line is a list item or block quote and the dash is not indented into it,
 // the dash starts a new list item, so no heading can form.
@@ -69,28 +98,8 @@ const isOutsidePreviousContainer = (
   if (indent < 4) {
     return false;
   }
-  // A list can supply part of the indentation. Lazy continuation lines
-  // need no indent, but after a blank line the next paragraph must be
-  // indented back into the item.
-  let availableIndent = indent;
-  let paragraphIndent = indentationWidth(previousLine);
-  for (let i = previousLines.length - 1; i >= 0; i--) {
-    const line = previousLines[i];
-    const item = LIST_ITEM_PATTERN.exec(line);
-    if (item) {
-      const width = item[0].length;
-      return availableIndent < width || indent >= width + 4;
-    }
-    if (line.trim() === "") {
-      availableIndent = Math.min(availableIndent, paragraphIndent);
-      if (availableIndent === 0) {
-        break;
-      }
-    } else {
-      paragraphIndent = indentationWidth(line);
-    }
-  }
-  return true;
+  const relativeIndent = indent - listContentIndent(previousLines);
+  return relativeIndent < 0 || relativeIndent >= 4;
 };
 
 // Counts up to `maxDepth` block quote markers that open a line, each after
