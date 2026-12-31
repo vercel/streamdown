@@ -1,3 +1,4 @@
+import { isLinkDefinition } from "./link-destination";
 import {
   type ContainerPrefix,
   isFenceAt,
@@ -33,6 +34,16 @@ const startsEmptyItem = (
       prefix.quoteDepth === 0 &&
       prefix.contentStart === lineStart));
 
+// A definition cannot interrupt a paragraph. A deeper quote starts its own block.
+const startsDefinition = (
+  line: string,
+  paragraph: Paragraph,
+  newQuote: boolean
+): boolean =>
+  (paragraph === "none" || newQuote) &&
+  line[0] === "[" &&
+  isLinkDefinition(line);
+
 /**
  * Index where the text's last inline block starts, since emphasis never
  * pairs across paragraphs, list items, headings, table rows or code blocks
@@ -51,7 +62,10 @@ export const findInlineBlockStart = (scan: TextScan): number => {
     }
     const next = lineEnd + 1;
     const prefix = skipContainerPrefix(text, lineStart, lineEnd);
-    const content = text.slice(prefix.contentStart, lineEnd).trim();
+    const line = text.slice(prefix.contentStart, lineEnd);
+    const content = line.trim();
+    const newQuote = prefix.quoteDepth > quoteDepth;
+    const heading = headingPattern.test(content);
 
     // The unterminated last line is where the paragraph keeps streaming
     if (lineEnd === text.length && content === "") {
@@ -63,6 +77,7 @@ export const findInlineBlockStart = (scan: TextScan): number => {
       // A list marker walk would read the first star of * * * as an item
       thematicBreakPattern.test(text.slice(lineStart, lineEnd).trim()) ||
       thematicBreakPattern.test(content) ||
+      startsDefinition(line, paragraph, newQuote) ||
       (setextUnderlinePattern.test(content) && !endsBlock) ||
       (lineEnd < text.length &&
         startsEmptyItem(content, paragraph, prefix, lineStart))
@@ -73,14 +88,15 @@ export const findInlineBlockStart = (scan: TextScan): number => {
     } else if (
       endsBlock ||
       prefix.listIndent > 0 ||
-      prefix.quoteDepth > quoteDepth ||
+      newQuote ||
       dashPlaceholderPattern.test(content) ||
-      headingPattern.test(content) ||
+      heading ||
       content.startsWith("|")
     ) {
       start = prefix.contentStart;
-      endsBlock = headingPattern.test(content) || content.startsWith("|");
-      paragraph = endsBlock ? "none" : paragraphIn(prefix);
+      endsBlock = heading || content.startsWith("|");
+      // A pipe can also start ordinary prose or a table with a continuing row.
+      paragraph = heading ? "none" : paragraphIn(prefix);
     } else if (paragraph === "none") {
       paragraph = paragraphIn(prefix);
     }

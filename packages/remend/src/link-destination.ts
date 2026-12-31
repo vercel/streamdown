@@ -47,7 +47,7 @@ const scanBareDestination = (
   text: string,
   i: number,
   limit: number
-): { end: number; closes: boolean } => {
+): { end: number; closes: boolean; depth: number } => {
   let depth = 0;
   let j = i;
   while (j < limit && !isSpace(text[j])) {
@@ -59,13 +59,13 @@ const scanBareDestination = (
       depth += 1;
     } else if (text[j] === ")") {
       if (depth === 0) {
-        return { end: j, closes: true };
+        return { end: j, closes: true, depth };
       }
       depth -= 1;
     }
     j += 1;
   }
-  return { end: j, closes: false };
+  return { end: j, closes: false, depth };
 };
 
 const TITLE_CLOSERS: Record<string, string> = { '"': '"', "'": "'", "(": ")" };
@@ -81,6 +81,55 @@ const scanTitle = (text: string, i: number, limit: number): number => {
     j += text[j] === "\\" ? 2 : 1;
   }
   return j < limit ? j + 1 : OPEN;
+};
+
+// A bare destination in a definition has no wrapping ")" to end the
+// scan. Parentheses must balance and a backslash cannot escape a space.
+const invalidBareChar = /[\p{Cc} ]/u;
+
+const definitionDestinationEnd = (line: string, start: number): number => {
+  if (line[start] === "<") {
+    return scanAngleDestination(line, start, line.length);
+  }
+  const dest = scanBareDestination(line, start, line.length);
+  if (
+    dest.closes ||
+    dest.depth !== 0 ||
+    invalidBareChar.test(line.slice(start, dest.end))
+  ) {
+    return INVALID;
+  }
+  return Math.min(dest.end, line.length);
+};
+
+// A complete one-line reference definition ends the inline block. Leave
+// [^label] to the footnote renderer, whose body can contain emphasis.
+const definitionLabel = /^\[(?!\^)((?:\\.|[^[\]\\])+)\]:[ \t]*/;
+
+export const isLinkDefinition = (line: string): boolean => {
+  const label = definitionLabel.exec(line);
+  if (!label || label[1].length > 999 || !label[1].trim()) {
+    return false;
+  }
+  const start = label[0].length;
+  if (start === line.length) {
+    return false;
+  }
+
+  const end = definitionDestinationEnd(line, start);
+  if (end < 0) {
+    return false;
+  }
+  const title = skipSpaces(line, end, line.length);
+  if (title === line.length) {
+    return true;
+  }
+  const afterTitle = scanTitle(line, title, line.length);
+  return (
+    title > end &&
+    afterTitle >= 0 &&
+    skipSpaces(line, afterTitle, line.length) === line.length
+  );
 };
 
 // The index of the ")" that ends the link whose "(" is at `open`, following
