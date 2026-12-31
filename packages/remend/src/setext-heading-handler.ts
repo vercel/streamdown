@@ -5,11 +5,7 @@
 import { getScan } from "./scan";
 
 // Regex patterns defined at top level for performance
-const DASH_ONLY_PATTERN = /^-{1,2}$/;
-const DASH_WITH_SPACE_PATTERN = /^[\s]*-{1,2}[\s]+$/;
-const EMPTY_DASH_LIST_PATTERN = /^[ \t]*-[ \t]+$/;
-const EQUALS_ONLY_PATTERN = /^={1,2}$/;
-const EQUALS_WITH_SPACE_PATTERN = /^[\s]*={1,2}[\s]+$/;
+const PARTIAL_UNDERLINE_PATTERN = /^[ \t]*(?:-{1,2}|={1,2})[ \t]*$/;
 const LIST_ITEM_PATTERN = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?: +|\t)/;
 const BLOCKQUOTE_PATTERN = /^ {0,3}>/;
 const LEADING_WHITESPACE_PATTERN = /^[ \t]*/;
@@ -66,7 +62,21 @@ const isOutsidePreviousContainer = (
     }
     return indentationWidth(lastLine) < listItem[0].length;
   }
-  return BLOCKQUOTE_PATTERN.test(previousLine);
+  if (indentationWidth(lastLine) < 4) {
+    return BLOCKQUOTE_PATTERN.test(previousLine);
+  }
+  // Four columns are too many for a top-level underline, but the indent
+  // can belong to a list item whose text continues over several lines.
+  for (let i = previousLines.length - 1; i >= 0; i--) {
+    const line = previousLines[i];
+    if (LIST_ITEM_PATTERN.test(line)) {
+      return false;
+    }
+    if (line.trim() === "" || indentationWidth(line) === 0) {
+      break;
+    }
+  }
+  return true;
 };
 
 // Counts up to `maxDepth` block quote markers that open a line, each after
@@ -145,24 +155,9 @@ export const handleIncompleteSetextHeading = (text: string): string => {
   const last = splitQuoteMarkers(text.substring(lastNewlineIndex + 1));
   const lastLine = last.rest;
 
-  // Check if last line is only dashes or equals (potential setext heading underline)
-  // We need to check for patterns like: "-", "--", "=", "=="
-  // But NOT "---" or "===" (which are valid horizontal rules / setext headings)
-  // If there's trailing space after them, it already breaks the pattern,
-  // except for a single dash: "- " is an empty list item, which can't
-  // interrupt a paragraph, so it still underlines the line before it
-  const trimmedLastLine = lastLine.trim();
-  const isDashUnderline =
-    DASH_ONLY_PATTERN.test(trimmedLastLine) &&
-    (!lastLine.match(DASH_WITH_SPACE_PATTERN) ||
-      EMPTY_DASH_LIST_PATTERN.test(lastLine));
-  const isEqualsUnderline =
-    EQUALS_ONLY_PATTERN.test(trimmedLastLine) &&
-    !lastLine.match(EQUALS_WITH_SPACE_PATTERN);
-
-  // Bail out before scanning the rest of the text, since this runs on every
-  // streamed chunk
-  if (!(isDashUnderline || isEqualsUnderline)) {
+  // Spaces and tabs after a setext underline still turn the previous
+  // paragraph into a heading. Leave runs of three or more markers intact.
+  if (!PARTIAL_UNDERLINE_PATTERN.test(lastLine)) {
     return text;
   }
 

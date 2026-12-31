@@ -1,3 +1,4 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it } from "vitest";
 import remend from "../src";
 
@@ -26,6 +27,36 @@ describe("setext heading handling", () => {
     const text = "Some text\n==";
     const result = remend(text);
     expect(result).toBe("Some text\n==\u200B");
+  });
+
+  it.each([
+    "--  ",
+    "=  ",
+    "==\t",
+    "  --\t",
+  ])("keeps the preceding paragraph out of a heading while streaming %j", (underline) => {
+    const text = `Steps:\n${underline}`;
+    const healed = remend(text);
+    expect(fromMarkdown(healed).children[0].type).toBe("paragraph");
+    expect(healed).toBe(`${text}\u200B`);
+    expect(remend(healed)).toBe(healed);
+  });
+
+  it("leaves the same markers alone in indented code", () => {
+    const text = "    value\n    --  ";
+    expect(remend(text)).toBe(text);
+  });
+
+  it("protects an underline indented into a multi-line list item", () => {
+    const text = "100. Step\n     continued\n     --  ";
+    expect(remend(text)).toBe(`${text}\u200B`);
+  });
+
+  it("keeps trailing whitespace on complete underlines and literal text", () => {
+    for (const line of ["---  ", "===\t", "--\u00a0", "= =  "]) {
+      const text = `Steps:\n${line}`;
+      expect(remend(text)).toBe(text);
+    }
   });
 
   it("should NOT modify valid horizontal rules with three dashes", () => {
