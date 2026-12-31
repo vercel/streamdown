@@ -42,13 +42,20 @@ describe("setext heading handling", () => {
     expect(remend(healed)).toBe(healed);
   });
 
-  it("leaves the same markers alone in indented code", () => {
-    const text = "    value\n    --  ";
+  it.each([
+    "    value\n    --  ",
+    "- step\n\n      code\n      --  ",
+    "- step\n\nparagraph\n    --  ",
+  ])("leaves deeply indented markers outside a heading alone: %j", (text) => {
     expect(remend(text)).toBe(text);
   });
 
-  it("protects an underline indented into a multi-line list item", () => {
-    const text = "100. Step\n     continued\n     --  ";
+  it.each([
+    "100. Step\n     continued\n     --  ",
+    "- step\ncontinued\n    --",
+    "- step\ncontinued\n\t==\t",
+    "- step\n\n    next paragraph\n    --  ",
+  ])("protects an underline in a multi-line list item: %j", (text) => {
     expect(remend(text)).toBe(`${text}\u200B`);
   });
 

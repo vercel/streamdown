@@ -62,18 +62,32 @@ const isOutsidePreviousContainer = (
     }
     return indentationWidth(lastLine) < listItem[0].length;
   }
-  if (indentationWidth(lastLine) < 4) {
-    return BLOCKQUOTE_PATTERN.test(previousLine);
+  const indent = indentationWidth(lastLine);
+  if (BLOCKQUOTE_PATTERN.test(previousLine)) {
+    return true;
   }
-  // Four columns are too many for a top-level underline, but the indent
-  // can belong to a list item whose text continues over several lines.
+  if (indent < 4) {
+    return false;
+  }
+  // A list can supply part of the indentation. Lazy continuation lines
+  // need no indent, but after a blank line the next paragraph must be
+  // indented back into the item.
+  let availableIndent = indent;
+  let paragraphIndent = indentationWidth(previousLine);
   for (let i = previousLines.length - 1; i >= 0; i--) {
     const line = previousLines[i];
-    if (LIST_ITEM_PATTERN.test(line)) {
-      return false;
+    const item = LIST_ITEM_PATTERN.exec(line);
+    if (item) {
+      const width = item[0].length;
+      return availableIndent < width || indent >= width + 4;
     }
-    if (line.trim() === "" || indentationWidth(line) === 0) {
-      break;
+    if (line.trim() === "") {
+      availableIndent = Math.min(availableIndent, paragraphIndent);
+      if (availableIndent === 0) {
+        break;
+      }
+    } else {
+      paragraphIndent = indentationWidth(line);
     }
   }
   return true;
