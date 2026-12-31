@@ -161,6 +161,43 @@ describe("Disable Autolink Protocols (#607)", () => {
       expect(link?.textContent).toBe("mailto:foo@example.com");
     });
 
+    it.each([
+      ["at the start", "\uFEFF"],
+      ["after a paragraph and a blank line", "\uFEFFHello there\n\n"],
+    ])("keeps explicit mailto links %s when the content has a leading BOM", (_, prefix) => {
+      const { container } = render(
+        <Markdown
+          children={`${prefix}[mailto:a@b.io](mailto:a@b.io)`}
+          rehypePlugins={rehypePlugins}
+          remarkPlugins={[
+            remarkGfm,
+            [remarkDisableAutolinkProtocols, ["mailto"]],
+          ]}
+        />
+      );
+
+      const link = container.querySelector("a");
+      expect(link).toBeTruthy();
+      expect(link?.getAttribute("href")).toBe("mailto:a@b.io");
+      expect(link?.textContent).toBe("mailto:a@b.io");
+    });
+
+    it("does not link <mailto:...> autolinks when the content has a leading BOM", () => {
+      const { container } = render(
+        <Markdown
+          children={"\uFEFF<mailto:a@b.io>"}
+          rehypePlugins={rehypePlugins}
+          remarkPlugins={[
+            remarkGfm,
+            [remarkDisableAutolinkProtocols, ["mailto"]],
+          ]}
+        />
+      );
+
+      expect(container.querySelector("a")).toBeNull();
+      expect(container.textContent).toBe("mailto:a@b.io");
+    });
+
     it("still links http/https autolinks when only mailto is disabled", () => {
       const content = "Visit https://example.com for more";
       const { container } = render(
