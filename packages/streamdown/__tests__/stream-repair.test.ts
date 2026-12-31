@@ -205,6 +205,34 @@ describe("tail-bounded stream repair", () => {
   });
 });
 
+describe("a longer input that changes earlier text", () => {
+  const before = "One [^a].\n\n[b]: /u\n\nThree.\n\nFour.\n\nFive";
+  const after = "One (^a).\n\n(b): /u\n\nThree.\n\nFour.\n\nFive **x";
+
+  it("does not reuse the stable prefix of the repair", () => {
+    const settled = "One.\n\nTwo.\n\nThree.\n\nFour";
+    const { state } = stream([settled, `${settled} and`]);
+    expect(state?.stableLength).toBeGreaterThan(0);
+    const input = `${settled.replace("Two", "2 **")} and **more`;
+    const next = repairStream(state, input, undefined);
+    expect(next.stableLength).toBe(0);
+    expect(next.repaired).toBe(remend(input));
+  });
+
+  it("does not reuse the result of the previous check", () => {
+    for (const check of [
+      hasFootnoteReference,
+      hasFootnoteDefinition,
+      hasLinkDefinition,
+    ]) {
+      check(before);
+      expect(check(after)).toBe(false);
+    }
+    expect(hasFootnoteReference(before)).toBe(true);
+    expect(hasLinkDefinition(before)).toBe(true);
+  });
+});
+
 describe("incremental footnote and link-definition checks", () => {
   // Parsing an unrelated document first resets each check's memo, so the
   // second call is a full check of that prefix.
