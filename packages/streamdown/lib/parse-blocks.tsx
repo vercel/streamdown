@@ -21,10 +21,12 @@ interface ScanMemo {
   input: string;
 }
 
+// The previous input is the whole message so far, so compare it in bulk: in V8,
+// a slice and === are much faster than startsWith.
 const extendsMemo = (memo: ScanMemo | null, input: string): memo is ScanMemo =>
   memo !== null &&
   input.length >= memo.input.length &&
-  input.startsWith(memo.input);
+  input.slice(0, memo.input.length) === memo.input;
 
 // The longest footnote match: "[^", a 200-character label, "]", one more.
 const footnoteWindow = 205;

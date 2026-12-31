@@ -93,13 +93,14 @@ export const repairStream = (
   options: RemendOptions | undefined
 ): StreamRepairState => {
   // parseMarkdownIntoBlocks normalizes CR line endings, which shifts block
-  // offsets, so repair those inputs whole.
+  // offsets, so repair those inputs whole. As in parseMarkdownIntoBlocks, V8
+  // compares a slice with === much faster than startsWith.
   const extendsPrevious =
     previous !== null &&
     previous.options === options &&
     !input.includes("\r") &&
     input.length >= previous.input.length &&
-    input.startsWith(previous.input);
+    input.slice(0, previous.input.length) === previous.input;
   const stableLength = extendsPrevious ? previous.stableLength : 0;
   const repaired =
     stableLength > 0
