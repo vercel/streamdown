@@ -10,6 +10,7 @@ import type { PluggableList } from "unified";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { hasRawHtmlPlugin } from "./raw-html-plugins";
+import { remarkCodeFence } from "./remark/code-fence";
 import { remarkEscapeHtml } from "./remark/escape-html";
 
 export interface ExtraProps {
@@ -265,6 +266,7 @@ const createProcessor = (options: Readonly<Options>) => {
 
   return unified()
     .use(remarkParse)
+    .use(remarkCodeFence)
     .use(finalRemarkPlugins)
     .use(remarkRehype, remarkRehypeOptions)
     .use(rehypePlugins);
