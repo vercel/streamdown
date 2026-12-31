@@ -5,6 +5,8 @@ import { visit } from "unist-util-visit";
 // Matches the URI scheme at the start of a link's `url` (e.g. "mailto:", "http:").
 const PROTOCOL_PATTERN = /^([a-zA-Z][a-zA-Z\d+\-.]*:)/;
 
+const LEADING_BOM_PATTERN = /^\uFEFF/;
+
 /**
  * Normalizes a list of user-supplied protocol names into a lowercase set of
  * `"scheme:"` strings. Accepts protocols with or without a trailing colon
@@ -61,7 +63,7 @@ function isDisabledAutolink(
   }
 
   if (protocol === "mailto:") {
-    return node.url === `mailto:${child.value}`;
+    return node.url === child.value || node.url === `mailto:${child.value}`;
   }
 
   // Bare `https://...` (text === url) or `www....` (url === `http://` + text).
@@ -97,7 +99,8 @@ export const remarkDisableAutolinkProtocols: Plugin<[string[]?], Root> = (
       return;
     }
 
-    const source = String(file.value ?? "");
+    // The parser skips a leading BOM without counting it in node offsets.
+    const source = String(file.value ?? "").replace(LEADING_BOM_PATTERN, "");
 
     visit(tree, "link", (node, index, parent) => {
       if (!parent || index === undefined) {
