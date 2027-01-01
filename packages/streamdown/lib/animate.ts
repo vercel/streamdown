@@ -166,9 +166,13 @@ export interface AnimateOptions {
 const WHITESPACE_RE = /\s/;
 // Scripts written without spaces between words, plus CJK / fullwidth
 // punctuation. Each such character is its own animate unit in word mode so
-// a CJK paragraph isn't one giant "word" (#669).
-const CJK_RE =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303F\uFF00-\uFFEF]/u;
+// a whole paragraph isn't one giant "word" (#669).
+const UNSPACED_SCRIPT_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\u3000-\u303F\uFF00-\uFFEF]/u;
+// Khmer and Burmese vowel signs and stacked consonants shape together with the
+// letter before them. Chrome can leave a vowel sign unpainted in its own span.
+const LEADING_MARK_RE = /^\p{M}/u;
+const TRAILING_STACKER_RE = /[\u1039\u17D2]$/;
 const WHITESPACE_ONLY_RE = /^\s+$/;
 // Skip layout-sensitive subtrees. Fenced/highlighted blocks are protected via
 // `pre` (CommonMark always emits `pre > code`); raw inline `code` is safe to
@@ -380,14 +384,19 @@ const splitByWord = (text: string): string[] => {
   const parts: string[] = [];
   let current = "";
   let inWhitespace = false;
-  let prevCjk = false;
+  let prevUnspaced = false;
 
   for (const char of animationCharacters(text)) {
     const isWs = WHITESPACE_RE.test(char);
-    const isCjk = !isWs && CJK_RE.test(char);
-    // CJK has no inter-word spaces, so every CJK character starts a new unit
-    // (and so does the first non-CJK character after one).
-    const startsUnit = !isWs && current !== "" && (isCjk || prevCjk);
+    const isUnspaced = !isWs && UNSPACED_SCRIPT_RE.test(char);
+    // These scripts have no inter-word spaces, so each of their characters
+    // starts a new unit (and so does the first other character after one).
+    const startsUnit =
+      !isWs &&
+      current !== "" &&
+      (isUnspaced || prevUnspaced) &&
+      !LEADING_MARK_RE.test(char) &&
+      !TRAILING_STACKER_RE.test(current);
     if (startsUnit) {
       parts.push(current);
       current = "";
@@ -403,7 +412,7 @@ const splitByWord = (text: string): string[] => {
     }
     current += char;
     inWhitespace = isWs;
-    prevCjk = isCjk;
+    prevUnspaced = isUnspaced;
   }
 
   if (current) {

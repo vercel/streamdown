@@ -167,6 +167,27 @@ describe("animate plugin", () => {
         prev = n;
       }
     });
+
+    it("keeps vowel signs and stacked consonants with their letter", async () => {
+      const html = await processHtml("<p>များကို ကမ္ဘာ ត្រី</p>");
+      expect(animatedTexts(html)).toEqual(["များ", "ကို ", "က", "မ္ဘာ ", "ត្រី"]);
+    });
+
+    it.each([
+      ["Thai", ["คอมพิวเตอร์", "ควอนตัม", "ทำงาน"]],
+      ["Lao", ["ຄອມພິວເຕີ", "ຄວອນຕຳ", "ເຮັດວຽກ"]],
+      ["Khmer", ["កុំព្យូទ័រ", "កង់ទិច", "ដំណើរការ"]],
+      ["Burmese", ["ကွန်ပျူတာ", "များသည်", "အလုပ်လုပ်သည်"]],
+    ])("animates newly appended %s text on every commit", async (_, chunks) => {
+      const plugin = createAnimatePlugin();
+      let text = "";
+      for (const chunk of chunks) {
+        plugin.setPrevContentLength(text.length);
+        text += chunk;
+        const html = await processHtml(`<p>${text}</p>`, plugin);
+        expect(animatedTexts(html).join("")).toBe(chunk);
+      }
+    });
   });
 
   describe("char splitting", () => {
